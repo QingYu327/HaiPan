@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../models/couple_models.dart';
 import '../../models/models.dart';
@@ -20,8 +21,13 @@ import '../widgets/ink_page.dart';
 
 const _dayNames = ['', '一', '二', '三', '四', '五', '六', '日'];
 
-/// TA 课程与爱心标记的强调色（只用于爱心和 TA 切换按钮，不做卡片填充）
-const _taPink = Color(0xFFD81B60);
+/// TA 课程与爱心标记的强调色（爱心 / TA 切换按钮）
+const _taPink = Color(0xFFC2185B);
+
+/// TA 课程卡片的粉色填充：中等亮度、足够醒目，深色主题略压暗
+(Color, Color) _partnerTint(BuildContext context) => context.isDark
+    ? (const Color(0xFF55202F), const Color(0xFFF6C6D8))
+    : (const Color(0xFFF8BDD2), const Color(0xFF5C1631));
 
 /// 首页课表视图：只看我 / 只看 TA / 合看
 enum _TtView { mine, ta, both }
@@ -65,6 +71,14 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
   DateTime? _appliedSemStart; // 已应用的开学日，用于在设置变更后重算周数/日期
   bool _isCurrentTerm = true;
   int? _handledNotifyId; // 已消费的通知目标，避免重复弹详情
+  final ScrollController _scrollCtrl = ScrollController();
+  DateTime? _lastViewSwitch; // 三态切换节流，避免快速点击产生残影
+
+  @override
+  void dispose() {
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -145,37 +159,40 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
       child: Column(
         children: [
           Padding(
+            // 左右留白一致，三态切换才能对齐屏幕中线
             padding: const EdgeInsets.fromLTRB(
               InkSpacing.l,
               InkSpacing.m,
-              InkSpacing.s,
+              InkSpacing.l,
               InkSpacing.xs,
             ),
+            // 左右两侧等宽，三态切换才真正居中，而不是被右侧学期按钮挤偏
             child: Row(
               children: [
-                Text('课表', style: context.tsDisplay),
                 Expanded(
-                  child: Center(
-                    child: partnerOn
-                        ? FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: _buildViewBar(view),
-                          )
-                        : const SizedBox.shrink(),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text('课表', style: context.tsDisplay),
                   ),
                 ),
-                const TermPickerButton(scope: 'timetable'),
-                const SizedBox(width: InkSpacing.xs),
+                if (partnerOn)
+                  FittedBox(fit: BoxFit.scaleDown, child: _buildViewBar(view)),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: const TermPickerButton(scope: 'timetable'),
+                  ),
+                ),
               ],
             ),
           ),
-          // "今日"只对当前学期、且不是纯 TA 视图时有意义
-          if (_isCurrentTerm && view != _TtView.ta) const _TodayOverview(),
+          // "今日"只对当前学期有意义；切换视图时保留，避免高度跳动
+          if (_isCurrentTerm) const _TodayOverview(),
           _buildWeekBar(),
           Expanded(
-            // 周 / 视图切换：淡入 + 2% 上移，不做缩放回弹
+            // 周 / 视图切换：只淡入当前网格，避免快速切换时旧网格叠影
             child: AnimatedSwitcher(
-              duration: InkMotion.normal,
+              duration: InkMotion.tabSwitch,
               switchInCurve: InkMotion.standard,
               switchOutCurve: Curves.easeInCubic,
               transitionBuilder: (child, anim) {
@@ -183,17 +200,21 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
                   parent: anim,
                   curve: InkMotion.standard,
                 );
+                // 淡入 + 轻微上浮，既有过渡感又不会留下残影
                 return FadeTransition(
                   opacity: curved,
                   child: SlideTransition(
-                    position: Tween(
-                      begin: const Offset(0, 0.02),
+                    position: Tween<Offset>(
+                      begin: const Offset(0, 0.015),
                       end: Offset.zero,
                     ).animate(curved),
                     child: child,
                   ),
                 );
               },
+              // 只保留新网格；旧网格立即移除，杜绝叠影与残影
+              layoutBuilder: (current, previous) =>
+                  current ?? const SizedBox.shrink(),
               child: t.courses.isEmpty && t.sjk.isEmpty && !partnerOn
                   ? InkRefresh(
                       fill: true,
@@ -230,8 +251,17 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
         children: [
           for (var i = 0; i < _TtView.values.length; i++)
             GestureDetector(
-              onTap: () =>
-                  ref.read(settingsProvider.notifier).setPartnerViewMode(i),
+              onTap: () {
+                // 节流：动画/重建期间忽略连点，防止旧网格残影
+                final now = DateTime.now();
+                final last = _lastViewSwitch;
+                if (last != null &&
+                    now.difference(last) < const Duration(milliseconds: 220)) {
+                  return;
+                }
+                _lastViewSwitch = now;
+                ref.read(settingsProvider.notifier).setPartnerViewMode(i);
+              },
               child: AnimatedContainer(
                 duration: InkMotion.fast,
                 curve: InkMotion.standard,
@@ -339,19 +369,13 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
                     ),
                   ),
                   child: AnimatedSwitcher(
-                    duration: InkMotion.fast,
+                    duration: const Duration(milliseconds: 140),
                     switchInCurve: InkMotion.standard,
                     switchOutCurve: Curves.easeInCubic,
-                    transitionBuilder: (child, anim) => FadeTransition(
-                      opacity: anim,
-                      child: SlideTransition(
-                        position: Tween(
-                          begin: const Offset(0, 0.35),
-                          end: Offset.zero,
-                        ).animate(anim),
-                        child: child,
-                      ),
-                    ),
+                    layoutBuilder: (current, previous) =>
+                        current ?? const SizedBox.shrink(),
+                    transitionBuilder: (child, anim) =>
+                        FadeTransition(opacity: anim, child: child),
                     child: Text(
                       isCurrent ? '第 $_week 周 · 本周' : '第 $_week 周',
                       key: ValueKey('wk-$_week-$isCurrent'),
@@ -465,10 +489,6 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
         ? partner.courses.where((c) => c.activeInWeek(_week)).toList()
         : const <CoupleCourse>[];
     final partnerStale = partnerOn && _partnerStale(partner.updatedAt);
-    // TA 课程也按课名分配色块，爱心才是 TA 的标记
-    for (final c in partnerCourses) {
-      colorMap.putIfAbsent(c.name, () => colorMap.length % palette.length);
-    }
 
     return Column(
       children: [
@@ -483,6 +503,7 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
             onRefresh: () => ref.read(timetableProvider.notifier).refresh(),
             successMessage: '课表已刷新',
             child: SingleChildScrollView(
+              controller: _scrollCtrl,
               primary: false,
               physics: const AlwaysScrollableScrollPhysics(),
               child: Column(
@@ -747,10 +768,11 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
     }
 
     Widget taCard(CoupleCourse c, {String? badge, VoidCallback? onTap}) {
+      final (bg, fg) = _partnerTint(context);
       return _CourseCard(
         title: c.name,
         room: c.room,
-        color: palette[colorMap[c.name] ?? 0],
+        color: (bg, fg),
         heart: true,
         badge: badge,
         dim: stale,
@@ -893,13 +915,16 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
       );
 
   /// 同一时段的课程清单：点爱心卡片或带 +N 的 TA 卡片时打开，
-  /// 同时列出我和 TA 的节次、钟点、地点，便于对比。
-  void _showSameTime({
+  /// 同时列出我和对方的节次、钟点、地点，便于对比。
+  Future<void> _showSameTime({
     required List<CourseEntry> mine,
     required List<CoupleCourse> partner,
     required int start,
     required int end,
-  }) {
+  }) async {
+    // 昵称在情侣课表页可改，这里每次打开都读取最新值
+    final nick = await _partnerNickname();
+    if (!mounted) return;
     final lines = <_CourseLine>[];
     final seen = <String>{};
     for (final c in mine) {
@@ -939,7 +964,7 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
                   '第${l.start}-${l.end}节',
                   _clockRange(l.start, l.end),
                   if (l.room.isNotEmpty) l.room,
-                  l.ta ? 'TA' : '我',
+                  l.ta ? nick : '我',
                 ].where((e) => e.isNotEmpty).join(' · '),
                 style: context.tsSecondary,
               ),
@@ -948,6 +973,17 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
         ],
       ),
     );
+  }
+
+  /// 对方昵称：读取情侣课表页保存的名称，未设置时回退为「TA」。
+  Future<String> _partnerNickname() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      final name = p.getString(kCoupleNicknameKey)?.trim() ?? '';
+      return name.isEmpty ? 'TA' : name;
+    } catch (_) {
+      return 'TA';
+    }
   }
 
   /// 节次对应的钟点范围，如 10:15-11:00；未配置时返回空串
@@ -1063,7 +1099,7 @@ class _CourseCard extends StatelessWidget {
                         Padding(
                           padding: const EdgeInsets.only(bottom: 2),
                           child: Align(
-                            alignment: Alignment.centerRight,
+                            alignment: Alignment.center,
                             child: Icon(
                               Icons.favorite_rounded,
                               size: 11,

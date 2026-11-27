@@ -7,6 +7,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -85,6 +86,8 @@ abstract class ScheduleWidgetBase : AppWidgetProvider() {
         widgetId: Int
     ): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.widget_today)
+        // 外观由 App 内「小组件外观」控制：跟随系统 / 浅色玻璃 / 深色玻璃
+        applySkin(views, context)
         views.setOnClickPendingIntent(R.id.widget_root, openIntent(context, 0, 8801))
         views.setOnClickPendingIntent(R.id.exam_section, openIntent(context, 2, 8802))
         views.setOnClickPendingIntent(R.id.tv_exam, openIntent(context, 2, 8802))
@@ -100,7 +103,7 @@ abstract class ScheduleWidgetBase : AppWidgetProvider() {
 
         // 整体排版参数
         views.setViewPadding(
-            R.id.widget_root, px(m.padH), px(m.padV), px(m.padH), px(m.padV)
+            R.id.widget_content, px(m.padH), px(m.padV), px(m.padH), px(m.padV)
         )
         views.setTextViewTextSize(R.id.tv_title, SP, m.title)
         views.setTextViewTextSize(R.id.tv_meta, SP, m.meta)
@@ -276,6 +279,70 @@ abstract class ScheduleWidgetBase : AppWidgetProvider() {
         }
         scheduleNextRefresh(context, times, allCourses)
         return views
+    }
+
+    /**
+     * 按 App 设置切换液态玻璃配色。
+     * RemoteViews 只能修改资源与颜色，不能实时模糊，因此外观用两套分层玻璃 drawable 实现。
+     */
+    private fun applySkin(views: RemoteViews, context: Context) {
+        val sp = context.getSharedPreferences(
+            "FlutterSharedPreferences", Context.MODE_PRIVATE
+        )
+        // Flutter 侧把 int 存为 Long，直接 getInt 会抛 ClassCastException
+        val mode = (sp.all["flutter.settings_widget_skin"] as? Number)?.toInt() ?: 0
+        val dark = when (mode) {
+            1 -> false
+            2 -> true
+            else -> (context.resources.configuration.uiMode and
+                Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        }
+        views.setInt(
+            R.id.widget_root, "setBackgroundResource",
+            if (dark) R.drawable.widget_liquid_dark else R.drawable.widget_liquid_light
+        )
+        views.setInt(
+            R.id.exam_section, "setBackgroundResource",
+            if (dark) R.drawable.widget_liquid_panel_dark
+            else R.drawable.widget_liquid_panel_light
+        )
+        // 不透明度叠加层：0 最通透，100 最厚实，不改变圆角与文字
+        views.setInt(
+            R.id.widget_glass_tint, "setBackgroundResource",
+            if (dark) R.drawable.widget_glass_tint_dark
+            else R.drawable.widget_glass_tint_light
+        )
+        val opacity = ((sp.all["flutter.settings_widget_opacity"] as? Number)
+            ?.toInt() ?: 60).coerceIn(0, 100)
+        views.setFloat(R.id.widget_glass_tint, "setAlpha", 0.55f * opacity / 100f)
+        views.setInt(
+            R.id.widget_glass_gloss, "setBackgroundResource",
+            if (dark) R.drawable.widget_liquid_gloss_dark
+            else R.drawable.widget_liquid_gloss_light
+        )
+        val text = context.getColor(
+            if (dark) R.color.widget_liq_text_dark else R.color.widget_liq_text_light
+        )
+        val muted = context.getColor(
+            if (dark) R.color.widget_liq_muted_dark else R.color.widget_liq_muted_light
+        )
+        val accent = context.getColor(
+            if (dark) R.color.widget_liq_accent_dark else R.color.widget_liq_accent_light
+        )
+        val divider = context.getColor(
+            if (dark) R.color.widget_liq_divider_dark else R.color.widget_liq_divider_light
+        )
+
+        val strongIds = intArrayOf(R.id.tv_title, R.id.tv_empty) + NAME_IDS
+        for (id in strongIds) views.setTextColor(id, text)
+        val mutedIds = intArrayOf(
+            R.id.tv_date, R.id.tv_meta, R.id.tv_more, R.id.tv_tomorrow,
+            R.id.tv_exam_label, R.id.tv_exam_sub, R.id.tv_exam2
+        ) + TIME_IDS + ROOM_IDS
+        for (id in mutedIds) views.setTextColor(id, muted)
+        views.setTextColor(R.id.chrono_countdown, accent)
+        views.setTextColor(R.id.tv_exam, accent)
+        for (id in DIVIDER_IDS) views.setInt(id, "setBackgroundColor", divider)
     }
 
     private fun bindExam(views: RemoteViews, exams: List<JSONObject>, showSecond: Boolean) {

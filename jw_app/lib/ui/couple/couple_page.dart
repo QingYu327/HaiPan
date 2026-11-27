@@ -26,7 +26,7 @@ class CouplePage extends ConsumerStatefulWidget {
 }
 
 class _CouplePageState extends ConsumerState<CouplePage> {
-  static const _nickKey = 'couple.nickname';
+  static const _nickKey = kCoupleNicknameKey;
   static const _betaKey = 'couple.beta_closed';
 
 
@@ -378,7 +378,7 @@ class _CouplePageState extends ConsumerState<CouplePage> {
                   ],
                   if (_status?.paired != true) ...[
                     _introCard(context),
-                    const InkSectionHeader(title: '输入对方的配对码'),
+                    const InkSectionHeader(title: '使用对方的配对码'),
                     _bindCard(context),
                   ] else ...[
                     _pairCard(context),
@@ -435,15 +435,36 @@ class _CouplePageState extends ConsumerState<CouplePage> {
         children: [
           Row(
             children: [
-              Icon(AppIcons.groups, color: cs.primary, size: 20),
-              const SizedBox(width: InkSpacing.s),
-              Text('和 TA 的课表放在一起', style: context.tsBodyStrong),
+              _roundIcon(context, AppIcons.groups),
+              const SizedBox(width: InkSpacing.m),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('和 TA 的课表放在一起', style: context.tsBodyStrong),
+                    const SizedBox(height: 3),
+                    Text(
+                      '同一 Wi-Fi 下配对，课表仅在双方设备间同步。',
+                      style: context.tsCaption.copyWith(height: 1.4),
+                    ),
+                  ],
+                ),
+              ),
             ],
           ),
-          const SizedBox(height: InkSpacing.m),
-          Text(
-            '连接同一 Wi-Fi 或热点，生成 6 位配对码，让对方在情侣课表输入即可完成配对。',
-            style: context.tsSecondary.copyWith(height: 1.6),
+          const SizedBox(height: InkSpacing.l),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Row(
+              children: [
+                _stepPill(context, '1', '生成配对码'),
+                const _StepArrow(),
+                _stepPill(context, '2', '对方输入'),
+                const _StepArrow(),
+                _stepPill(context, '3', '自动同步'),
+              ],
+            ),
           ),
           const SizedBox(height: InkSpacing.l),
           SizedBox(
@@ -456,31 +477,48 @@ class _CouplePageState extends ConsumerState<CouplePage> {
           ),
           if (_code != null) ...[
             const SizedBox(height: InkSpacing.m),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  _code!,
-                  style: context.tabular.copyWith(
-                    fontSize: 30,
-                    letterSpacing: 6,
-                    fontWeight: FontWeight.w700,
-                    color: cs.primary,
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.fromLTRB(16, 12, 6, 12),
+              decoration: BoxDecoration(
+                color: cs.primary.withValues(
+                  alpha: context.isDark ? 0.16 : 0.06,
+                ),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Column(
+                children: [
+                  Text('配对码', style: context.tsCaption),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        _code!,
+                        style: context.tabular.copyWith(
+                          fontSize: 32,
+                          letterSpacing: 7,
+                          fontWeight: FontWeight.w700,
+                          color: cs.primary,
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: '复制',
+                        onPressed: () async {
+                          await Clipboard.setData(ClipboardData(text: _code!));
+                          if (context.mounted) {
+                            showInkToast(context, '配对码已复制');
+                          }
+                        },
+                        icon: const Icon(AppIcons.copy, size: 19),
+                      ),
+                    ],
                   ),
-                ),
-                IconButton(
-                  tooltip: '复制',
-                  onPressed: () async {
-                    await Clipboard.setData(ClipboardData(text: _code!));
-                    if (context.mounted) showInkToast(context, '配对码已复制');
-                  },
-                  icon: const Icon(AppIcons.copy, size: 20),
-                ),
-              ],
-            ),
-            Text(
-              '剩余 ${(_codeLeft ~/ 60)}:${(_codeLeft % 60).toString().padLeft(2, '0')} · 10 分钟内有效',
-              style: context.tsCaption,
+                  Text(
+                    '剩余 ${(_codeLeft ~/ 60)}:${(_codeLeft % 60).toString().padLeft(2, '0')} · 10 分钟内有效',
+                    style: context.tsCaption,
+                  ),
+                ],
+              ),
             ),
           ],
         ],
@@ -490,24 +528,31 @@ class _CouplePageState extends ConsumerState<CouplePage> {
 
   Widget _bindCard(BuildContext context) {
     return InkCard(
-      child: Row(
+      child: Column(
         children: [
-          Expanded(
-            child: TextField(
-              controller: _codeCtrl,
-              keyboardType: TextInputType.number,
-              maxLength: 6,
-              onSubmitted: (_) => _bind(),
-              decoration: const InputDecoration(
-                hintText: '6 位数字',
-                counterText: '',
-              ),
+          TextField(
+            controller: _codeCtrl,
+            keyboardType: TextInputType.number,
+            maxLength: 6,
+            textAlign: TextAlign.center,
+            style: context.tabular.copyWith(
+              fontSize: 22,
+              letterSpacing: 8,
+              fontWeight: FontWeight.w600,
+            ),
+            onSubmitted: (_) => _bind(),
+            decoration: const InputDecoration(
+              hintText: '6 位数字',
+              counterText: '',
             ),
           ),
-          const SizedBox(width: InkSpacing.m),
-          FilledButton(
-            onPressed: _busy ? null : _bind,
-            child: Text(_busy ? '处理中…' : '绑定'),
+          const SizedBox(height: InkSpacing.m),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton(
+              onPressed: _busy ? null : _bind,
+              child: Text(_busy ? '处理中…' : '加入配对'),
+            ),
           ),
         ],
       ),
@@ -522,10 +567,20 @@ class _CouplePageState extends ConsumerState<CouplePage> {
         children: [
           Row(
             children: [
-              Icon(AppIcons.groups, color: cs.primary, size: 20),
-              const SizedBox(width: InkSpacing.s),
+              _roundIcon(context, AppIcons.groups),
+              const SizedBox(width: InkSpacing.m),
               Expanded(
-                child: Text('与 $_nickname 已配对', style: context.tsBodyStrong),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('与 $_nickname 已配对', style: context.tsBodyStrong),
+                    const SizedBox(height: 3),
+                    Text(
+                      '局域网直连 · 仅同步课表',
+                      style: context.tsCaption,
+                    ),
+                  ],
+                ),
               ),
               IconButton(
                 tooltip: '修改昵称',
@@ -534,26 +589,48 @@ class _CouplePageState extends ConsumerState<CouplePage> {
               ),
             ],
           ),
-          const SizedBox(height: InkSpacing.s),
-          Text(
-            '我：${_fmtUpdated(_status!.myUpdatedAt)} · '
-            '$_nickname：${_fmtUpdated(_status!.partnerUpdatedAt)}',
-            style: context.tsCaption.copyWith(height: 1.5),
+          const SizedBox(height: InkSpacing.m),
+          Row(
+            children: [
+              Expanded(
+                child: _syncStamp(
+                  context,
+                  icon: AppIcons.timetable,
+                  label: '我',
+                  time: _fmtUpdated(_status!.myUpdatedAt),
+                ),
+              ),
+              const SizedBox(width: InkSpacing.s),
+              Expanded(
+                child: _syncStamp(
+                  context,
+                  icon: AppIcons.groups,
+                  label: _nickname,
+                  time: _fmtUpdated(_status!.partnerUpdatedAt),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: InkSpacing.m),
           Row(
             children: [
               Expanded(
-                child: OutlinedButton.icon(
+                child: FilledButton.tonalIcon(
                   onPressed: _busy ? null : _syncNow,
                   icon: const Icon(AppIcons.refresh, size: 17),
-                  label: const Text('同步课表'),
+                  label: Text(_busy ? '同步中…' : '同步课表'),
                 ),
               ),
               const SizedBox(width: InkSpacing.s),
-              TextButton(
+              OutlinedButton(
                 onPressed: _busy ? null : _unbind,
-                child: Text('解除配对', style: TextStyle(color: cs.error)),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: cs.error,
+                  side: BorderSide(
+                    color: cs.error.withValues(alpha: 0.4),
+                  ),
+                ),
+                child: const Text('解除配对'),
               ),
             ],
           ),
@@ -571,8 +648,104 @@ class _CouplePageState extends ConsumerState<CouplePage> {
           const SizedBox(width: InkSpacing.s),
           Expanded(
             child: Text(
-              '课表已放到首页，可用「我 / TA / 合看」切换查看。',
-              style: context.tsSecondary.copyWith(height: 1.5),
+              '首页「我 / TA / 合看」可切换查看',
+              style: context.tsSecondary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _roundIcon(BuildContext context, IconData icon) {
+    final cs = context.scheme;
+    return Container(
+      width: 38,
+      height: 38,
+      decoration: BoxDecoration(
+        color: cs.primary.withValues(alpha: context.isDark ? 0.18 : 0.09),
+        shape: BoxShape.circle,
+      ),
+      child: Icon(icon, size: 20, color: cs.primary),
+    );
+  }
+
+  Widget _stepPill(BuildContext context, String number, String label) {
+    final cs = context.scheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+      decoration: BoxDecoration(
+        color: context.ink.groupedBackground,
+        borderRadius: BorderRadius.circular(InkRadius.pill),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 16,
+            height: 16,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: cs.primary.withValues(
+                alpha: context.isDark ? 0.22 : 0.12,
+              ),
+              shape: BoxShape.circle,
+            ),
+            child: Text(
+              number,
+              style: context.tsCaption.copyWith(
+                fontSize: 10,
+                height: 1,
+                fontWeight: FontWeight.w700,
+                color: cs.primary,
+              ),
+            ),
+          ),
+          const SizedBox(width: 5),
+          Text(label, style: context.tsCaption.copyWith(fontSize: 11)),
+        ],
+      ),
+    );
+  }
+
+  Widget _syncStamp(
+    BuildContext context, {
+    required IconData icon,
+    required String label,
+    required String time,
+  }) {
+    final cs = context.scheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: context.ink.groupedBackground,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 14, color: cs.primary),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.tsCaption.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            time,
+            style: context.tsCaption.copyWith(
+              fontSize: 11.5,
+              color: context.ink.secondaryLabel,
             ),
           ),
         ],
@@ -603,6 +776,22 @@ class _CouplePageState extends ConsumerState<CouplePage> {
       return '今天 $hm';
     }
     return '${d.month}/${d.day} $hm';
+  }
+}
+
+class _StepArrow extends StatelessWidget {
+  const _StepArrow();
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Icon(
+        AppIcons.chevronRight,
+        size: 13,
+        color: context.ink.secondaryLabel,
+      ),
+    );
   }
 }
 

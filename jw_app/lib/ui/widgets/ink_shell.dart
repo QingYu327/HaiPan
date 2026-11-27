@@ -339,6 +339,9 @@ class _NavItem extends StatelessWidget {
                 children: [
                   AnimatedSwitcher(
                     duration: InkMotion.fast,
+                    // 快速连点 tab 时只保留当前图标，避免新旧图标叠影
+                    layoutBuilder: (current, previous) =>
+                        current ?? const SizedBox.shrink(),
                     transitionBuilder: (child, animation) => ScaleTransition(
                       scale: Tween<double>(begin: 0.72, end: 1).animate(
                         CurvedAnimation(

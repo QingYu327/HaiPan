@@ -21,6 +21,8 @@ class AppSettings {
   final int examRemindMinutes; // 考试提醒提前分钟数
   final List<SectionTime> sectionTimes; // 各节上课 / 下课时间
   final int partnerViewMode; // 首页课表视图：0 我 / 1 TA / 2 合看
+  final int widgetSkin; // 桌面小组件外观：0 跟随系统 / 1 浅色玻璃 / 2 深色玻璃
+  final int widgetOpacity; // 桌面小组件不透明度 0~100（越大越厚实）
 
   // 自定义背景：ink=默认宣纸，其余为预设渐变；solid=纯色，image=图片
   final String backgroundStyle;
@@ -41,6 +43,8 @@ class AppSettings {
     this.examRemindMinutes = 30,
     this.sectionTimes = kDefaultSectionTimes,
     this.partnerViewMode = 2,
+    this.widgetSkin = 0,
+    this.widgetOpacity = 60,
     this.backgroundStyle = 'ink',
     this.backgroundSeed = 0xFFF7F9FA,
     this.backgroundImage = '',
@@ -62,6 +66,8 @@ class AppSettings {
     int? examRemindMinutes,
     List<SectionTime>? sectionTimes,
     int? partnerViewMode,
+    int? widgetSkin,
+    int? widgetOpacity,
     String? backgroundStyle,
     int? backgroundSeed,
     String? backgroundImage,
@@ -82,6 +88,8 @@ class AppSettings {
         examRemindMinutes: examRemindMinutes ?? this.examRemindMinutes,
         sectionTimes: sectionTimes ?? this.sectionTimes,
         partnerViewMode: partnerViewMode ?? this.partnerViewMode,
+        widgetSkin: widgetSkin ?? this.widgetSkin,
+        widgetOpacity: widgetOpacity ?? this.widgetOpacity,
         backgroundStyle: backgroundStyle ?? this.backgroundStyle,
         backgroundSeed: backgroundSeed ?? this.backgroundSeed,
         backgroundImage: backgroundImage ?? this.backgroundImage,
@@ -102,6 +110,8 @@ class SettingsController extends Notifier<AppSettings> {
   static const _kExamMin = 'settings_exam_remind_min';
   static const _kSectionTimes = 'settings_section_times';
   static const _kPartnerView = 'settings_partner_view_mode';
+  static const _kWidgetSkin = 'settings_widget_skin';
+  static const _kWidgetOpacity = 'settings_widget_opacity';
   static const _kBgStyle = 'settings_bg_style';
   static const _kBgSeed = 'settings_bg_seed';
   static const _kBgImage = 'settings_bg_image';
@@ -135,6 +145,8 @@ class SettingsController extends Notifier<AppSettings> {
     await p.setInt(_kExamMin, s.examRemindMinutes);
     await p.setString(_kSectionTimes, SectionTimes.encode(s.sectionTimes));
     await p.setInt(_kPartnerView, s.partnerViewMode);
+    await p.setInt(_kWidgetSkin, s.widgetSkin);
+    await p.setInt(_kWidgetOpacity, s.widgetOpacity);
     await p.setString(_kBgStyle, s.backgroundStyle);
     await p.setInt(_kBgSeed, s.backgroundSeed);
     await p.setString(_kBgImage, s.backgroundImage);
@@ -169,6 +181,8 @@ class SettingsController extends Notifier<AppSettings> {
       examRemindMinutes: p.getInt(_kExamMin) ?? 30,
       sectionTimes: sectionTimes,
       partnerViewMode: p.getInt(_kPartnerView) ?? 2,
+      widgetSkin: (p.getInt(_kWidgetSkin) ?? 0).clamp(0, 2),
+      widgetOpacity: (p.getInt(_kWidgetOpacity) ?? 60).clamp(0, 100),
       backgroundStyle: p.getString(_kBgStyle) ?? 'ink',
       backgroundSeed: p.getInt(_kBgSeed) ?? 0xFFF7F9FA,
       // 旧版本可能存过在线链接，现已只支持本地图片，直接丢弃。
@@ -250,6 +264,26 @@ class SettingsController extends Notifier<AppSettings> {
     state = state.copyWith(partnerViewMode: v);
     AppLog.d('设置', '首页课表视图改为 ${const ['我', 'TA', '合看'][v]}');
     await _persist(state);
+  }
+
+  /// 桌面小组件外观：0 跟随系统 / 1 浅色玻璃 / 2 深色玻璃
+  Future<void> setWidgetSkin(int v) async {
+    final n = v.clamp(0, 2);
+    if (n == state.widgetSkin) return;
+    state = state.copyWith(widgetSkin: n);
+    AppLog.d('设置', '小组件外观改为 ${const ['跟随系统', '浅色玻璃', '深色玻璃'][n]}');
+    await _persist(state);
+    await HomeWidgetSync.refresh();
+  }
+
+  /// 桌面小组件不透明度：0 最通透，100 最厚实
+  Future<void> setWidgetOpacity(int v) async {
+    final n = v.clamp(0, 100);
+    if (n == state.widgetOpacity) return;
+    state = state.copyWith(widgetOpacity: n);
+    AppLog.d('设置', '小组件不透明度改为 $n%');
+    await _persist(state);
+    await HomeWidgetSync.refresh();
   }
 
   /// 用户自定义各节上课 / 下课时间

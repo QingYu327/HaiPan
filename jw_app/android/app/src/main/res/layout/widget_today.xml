@@ -8,16 +8,36 @@
   - 考试区预留固定行数，始终贴底显示。
   字号、内边距由 ScheduleWidgetBase 按桌面实际尺寸设置。
 -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_bg"
-    android:orientation="vertical"
-    android:paddingLeft="16dp"
-    android:paddingTop="12dp"
-    android:paddingRight="16dp"
-    android:paddingBottom="12dp">
+    android:background="@drawable/widget_liquid_light">
+
+    <!-- 玻璃叠加层：原生按「不透明度」设置调整 alpha，不改动文字与布局 -->
+    <FrameLayout
+        android:id="@+id/widget_glass_tint"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:alpha="0.33"
+        android:background="@drawable/widget_glass_tint_light" />
+
+    <!-- 光泽层：始终位于透明度叠加层之上，保证调节透明度时仍有液态玻璃反光 -->
+    <FrameLayout
+        android:id="@+id/widget_glass_gloss"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/widget_liquid_gloss_light" />
+
+    <LinearLayout
+        android:id="@+id/widget_content"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingLeft="16dp"
+        android:paddingTop="12dp"
+        android:paddingRight="16dp"
+        android:paddingBottom="12dp">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -573,7 +593,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
-        android:background="@drawable/widget_glass_panel"
+        android:background="@drawable/widget_liquid_panel_light"
         android:orientation="vertical"
         android:paddingLeft="10dp"
         android:paddingTop="6dp"
@@ -628,4 +648,5 @@
             android:textSize="12sp"
             android:visibility="gone" />
     </LinearLayout>
-</LinearLayout>
+    </LinearLayout>
+</FrameLayout>

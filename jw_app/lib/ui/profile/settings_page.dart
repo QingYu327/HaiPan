@@ -33,6 +33,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   int? _dragRemind;
   int? _dragExam;
   double? _dragBgBlur;
+  int? _dragWidgetOpacity;
 
   @override
   Widget build(BuildContext context) {
@@ -133,6 +134,88 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ],
           ),
         ),
+        const SizedBox(height: InkSpacing.m),
+        InkCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('小组件外观', style: context.tsBodyStrong),
+              const SizedBox(height: InkSpacing.m),
+              SegmentedButton<int>(
+                showSelectedIcon: false,
+                expandedInsets: EdgeInsets.zero,
+                style: SegmentedButton.styleFrom(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
+                  textStyle: const TextStyle(
+                    fontSize: 13,
+                    height: 1.2,
+                    fontWeight: FontWeight.w500,
+                  ),
+                  visualDensity: VisualDensity.compact,
+                ),
+                segments: const [
+                  ButtonSegment(value: 0, label: Text('跟随系统')),
+                  ButtonSegment(value: 1, label: Text('浅色玻璃')),
+                  ButtonSegment(value: 2, label: Text('深色玻璃')),
+                ],
+                selected: {s.widgetSkin},
+                onSelectionChanged: (sel) {
+                  final v = sel.first;
+                  ref.read(settingsProvider.notifier).setWidgetSkin(v);
+                  showInkToast(
+                    context,
+                    switch (v) {
+                      1 => '小组件已改为浅色玻璃',
+                      2 => '小组件已改为深色玻璃',
+                      _ => '小组件跟随系统外观',
+                    },
+                  );
+                },
+              ),
+              const SizedBox(height: InkSpacing.m),
+              Row(
+                children: [
+                  Text('不透明度', style: context.tsBody),
+                  const Spacer(),
+                  Text(
+                    '${_dragWidgetOpacity ?? s.widgetOpacity}%',
+                    style: context.tsBodyStrong.copyWith(color: cs.primary),
+                  ),
+                ],
+              ),
+              Slider(
+                value: (_dragWidgetOpacity ?? s.widgetOpacity).toDouble(),
+                min: 0,
+                max: 100,
+                divisions: 20,
+                label: '${_dragWidgetOpacity ?? s.widgetOpacity}',
+                onChanged: (v) =>
+                    setState(() => _dragWidgetOpacity = v.round()),
+                onChangeEnd: (v) {
+                  final n = v.round();
+                  _dragWidgetOpacity = null;
+                  ref.read(settingsProvider.notifier).setWidgetOpacity(n);
+                  if (mounted) {
+                    showInkToast(context, '小组件不透明度已设为 $n%');
+                  }
+                },
+              ),
+              Row(
+                children: [
+                  Expanded(child: Text('通透', style: context.tsCaption)),
+                  Expanded(
+                    child: Text(
+                      '厚实',
+                      textAlign: TextAlign.end,
+                      style: context.tsCaption,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
         const InkSectionHeader(title: '背景'),
         _backgroundSection(context, ref, s),
         const InkSectionHeader(title: '提醒'),
@@ -144,8 +227,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             children: [
               _semesterStartRow(context, ref),
               InkSettingTile(
-                title: '课程时间',
-                subtitle: '各节上课 / 下课时间',
+                title: '课程时间修改',
                 icon: AppIcons.time,
                 iconTone: InkTone.info,
                 trailing: Text(

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 深色玻璃叠加层：近黑圆角，原生按不透明度调整 alpha -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#0A1014" />
+    <corners android:radius="28dp" />
+</shape>

@@ -16,6 +16,8 @@ class InkNotice {
 
   static OverlayEntry? _entry;
   static OverlayEntry? _downloadEntry;
+  static DateTime? _lastShownAt;
+  static String? _lastMessage;
 
   /// 更新下载进度：顶部灵动岛常驻展示，跨页面可见，终止后自动收起。
   static void showDownloadIsland(BuildContext context) {
@@ -43,6 +45,16 @@ class InkNotice {
   }) {
     final overlay = Overlay.maybeOf(context, rootOverlay: true);
     if (overlay == null) return;
+    // 同一提示快速重复时不重建 OverlayEntry，避免灵动岛闪跳/抖动
+    final now = DateTime.now();
+    if (_entry != null &&
+        _lastMessage == message &&
+        _lastShownAt != null &&
+        now.difference(_lastShownAt!) < const Duration(milliseconds: 800)) {
+      return;
+    }
+    _lastMessage = message;
+    _lastShownAt = now;
     _entry?.remove();
     _entry = null;
 
@@ -765,12 +777,12 @@ class _IslandNoticeState extends State<_IslandNotice>
     }
   }
 
-  /// 通知挂在黑色底上，语义色取深色主题的亮色档保证对比度。
+  /// 通知挂在黑色底上：默认信息提示用标准白色，其余语义色取亮色档保证对比度。
   Color get _toneColor => switch (widget.tone) {
     InkTone.success => InkColors.successDark,
     InkTone.warning => InkColors.warningDark,
     InkTone.danger => InkColors.dangerDark,
-    InkTone.info => InkColors.infoDark,
+    InkTone.info => Colors.white,
     InkTone.neutral => Colors.white,
   };
 
@@ -857,34 +869,45 @@ class _IslandNoticeState extends State<_IslandNotice>
                             ),
                     child: Stack(
                       children: [
-                        // 收起态：单行文字
+                        // 收起态：按最终宽度排版，容器变宽时只淡入不重排
                         Positioned.fill(
                           child: Opacity(
                             opacity: collapsedOpacity,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                              ),
-                              child: Center(
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  crossAxisAlignment: CrossAxisAlignment.center,
-                                  children: [
-                                    Icon(_icon, size: 16, color: color),
-                                    const SizedBox(width: 7),
-                                    Flexible(
-                                      child: Text(
-                                        widget.message,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        textAlign: TextAlign.center,
-                                        style: _collapsedStyle.copyWith(
-                                          color: color,
+                            child: OverflowBox(
+                              alignment: Alignment.center,
+                              minWidth: _collapsedW,
+                              maxWidth: _collapsedW,
+                              minHeight: _collapsedH,
+                              maxHeight: _collapsedH,
+                              child: SizedBox(
+                                width: _collapsedW,
+                                height: _collapsedH,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.center,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.center,
+                                    children: [
+                                      Icon(_icon, size: 16, color: color),
+                                      const SizedBox(width: 7),
+                                      Flexible(
+                                        child: Text(
+                                          widget.message,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          textAlign: TextAlign.center,
+                                          style: _collapsedStyle.copyWith(
+                                            color: color,
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),

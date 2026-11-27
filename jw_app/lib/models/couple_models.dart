@@ -1,5 +1,8 @@
 import 'models.dart';
 
+/// 对方昵称的本地存储键：仅本机保存，不参与同步。
+const String kCoupleNicknameKey = 'couple.nickname';
+
 /// 情侣课表同步的课程：只包含课名、时间、地点、周次。
 class CoupleCourse {
   final String name;

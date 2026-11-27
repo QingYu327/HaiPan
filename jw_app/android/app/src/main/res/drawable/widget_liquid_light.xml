@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  液态玻璃（浅色）基础层：无阴影，只保留极淡的圆角填充；
+  厚度由透明度叠加层控制，高光在独立的 gloss 层。
+-->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:endColor="@color/widget_liq_fill_bottom"
+                android:startColor="@color/widget_liq_fill_top" />
+            <corners android:radius="29dp" />
+        </shape>
+    </item>
+</layer-list>

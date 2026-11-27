@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 液态玻璃（深色）光泽层：高光 + 冷色回光 + 顶部高光 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <item
+        android:left="1dp"
+        android:top="1dp"
+        android:right="1dp"
+        android:bottom="1dp">
+        <shape android:shape="rectangle">
+            <gradient
+                android:type="radial"
+                android:centerX="0.16"
+                android:centerY="0.0"
+                android:gradientRadius="260dp"
+                android:startColor="@color/widget_liq_sheen_dark"
+                android:endColor="@android:color/transparent" />
+            <corners android:radius="29dp" />
+        </shape>
+    </item>
+
+    <item
+        android:left="1dp"
+        android:top="1dp"
+        android:right="1dp"
+        android:bottom="1dp">
+        <shape android:shape="rectangle">
+            <gradient
+                android:type="radial"
+                android:centerX="0.92"
+                android:centerY="1.0"
+                android:gradientRadius="230dp"
+                android:startColor="@color/widget_liq_glow_dark"
+                android:endColor="@android:color/transparent" />
+            <corners android:radius="29dp" />
+        </shape>
+    </item>
+
+    <item
+        android:left="1dp"
+        android:top="1dp"
+        android:right="1dp"
+        android:bottom="1dp">
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:endColor="@android:color/transparent"
+                android:startColor="@color/widget_liq_top_dark" />
+            <corners android:radius="29dp" />
+        </shape>
+    </item>
+</layer-list>

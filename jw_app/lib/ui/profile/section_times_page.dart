@@ -21,15 +21,8 @@ class SectionTimesPage extends ConsumerWidget {
     final times = s.sectionTimes;
     return InkPageScaffold(
       showBack: true,
-      title: '课程时间',
+      title: '课程时间修改',
       children: [
-        InkCard(
-          child: Text(
-            '用于课表时间栏、上课提醒和桌面小组件的起止时间计算。'
-            '修改后立即生效；未设置的节次不会显示时间，也不参与下课倒计时。',
-            style: context.tsSecondary,
-          ),
-        ),
         const InkSectionHeader(title: '节次时间'),
         InkCard(
           padding: EdgeInsets.zero,
@@ -40,23 +33,19 @@ class SectionTimesPage extends ConsumerWidget {
                 if (i != times.length - 1)
                   Container(
                     height: InkStroke.hairline,
-                    margin: const EdgeInsets.only(left: InkSpacing.l),
+                    margin: const EdgeInsets.only(left: 62),
                     color: context.ink.hairline,
                   ),
               ],
             ],
           ),
         ),
-        const InkSectionHeader(title: '维护'),
-        InkCard(
-          padding: EdgeInsets.zero,
-          child: InkSettingTile(
-            title: '恢复默认作息',
-            subtitle: '1-10 节恢复默认，11-12 节清空',
-            icon: AppIcons.refresh,
-            iconTone: InkTone.info,
-            onTap: () => _reset(context, ref),
-            showDivider: false,
+        const SizedBox(height: InkSpacing.s),
+        Center(
+          child: TextButton.icon(
+            onPressed: () => _reset(context, ref),
+            icon: const Icon(AppIcons.refresh, size: 17),
+            label: const Text('恢复默认作息'),
           ),
         ),
         const SizedBox(height: InkSpacing.l),
@@ -67,35 +56,54 @@ class SectionTimesPage extends ConsumerWidget {
   Widget _row(BuildContext context, WidgetRef ref, SectionTime t) {
     return Padding(
       padding: const EdgeInsets.symmetric(
-        horizontal: InkSpacing.l,
-        vertical: InkSpacing.xs,
+        horizontal: InkSpacing.m,
+        vertical: InkSpacing.s,
       ),
       child: Row(
         children: [
-          SizedBox(
-            width: 58,
+          Container(
+            width: 34,
+            height: 34,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: context.scheme.primary.withValues(
+                alpha: context.isDark ? 0.18 : 0.08,
+              ),
+              borderRadius: BorderRadius.circular(10),
+            ),
             child: Text(
-              '第 ${t.section} 节',
-              style: context.tsBodyStrong,
+              '${t.section}',
+              style: context.tsBodyStrong.copyWith(
+                color: context.scheme.primary,
+              ),
             ),
           ),
-          _timeCell(
-            context,
-            label: '上课',
-            value: t.isSet ? t.startLabel : '未设置',
-            unset: !t.isSet,
-            onTap: () => _pick(context, ref, t, true),
+          const SizedBox(width: InkSpacing.m),
+          Expanded(
+            child: _timeCell(
+              context,
+              label: '上课',
+              value: t.isSet ? t.startLabel : '未设置',
+              unset: !t.isSet,
+              onTap: () => _pick(context, ref, t, true),
+            ),
           ),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Text('—', style: context.tsCaption),
+            padding: const EdgeInsets.symmetric(horizontal: InkSpacing.s),
+            child: Icon(
+              AppIcons.chevronRight,
+              size: 14,
+              color: context.ink.secondaryLabel,
+            ),
           ),
-          _timeCell(
-            context,
-            label: '下课',
-            value: t.isSet ? t.endLabel : '未设置',
-            unset: !t.isSet,
-            onTap: () => _pick(context, ref, t, false),
+          Expanded(
+            child: _timeCell(
+              context,
+              label: '下课',
+              value: t.isSet ? t.endLabel : '未设置',
+              unset: !t.isSet,
+              onTap: () => _pick(context, ref, t, false),
+            ),
           ),
         ],
       ),
@@ -109,27 +117,39 @@ class SectionTimesPage extends ConsumerWidget {
     required bool unset,
     required VoidCallback onTap,
   }) {
-    return Expanded(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(8),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label, style: context.tsCaption),
-              const SizedBox(height: 1),
-              Text(
-                value,
-                style: context.tsBodyStrong.copyWith(
-                  color: unset
-                      ? context.ink.secondaryLabel
-                      : context.scheme.primary,
-                ),
+    final cs = context.scheme;
+    final valueColor = unset ? context.ink.secondaryLabel : cs.primary;
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: unset
+              ? context.ink.groupedBackground
+              : cs.primary.withValues(alpha: context.isDark ? 0.18 : 0.08),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              style: context.tsCaption.copyWith(
+                fontSize: 11,
+                color: context.ink.secondaryLabel,
               ),
-            ],
-          ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              value,
+              style: context.tabular.copyWith(
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+                color: valueColor,
+              ),
+            ),
+          ],
         ),
       ),
     );

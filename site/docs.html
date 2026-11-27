@@ -7,7 +7,7 @@
 <meta name="description" content="海畔课表 APP 使用文档：安装更新、首次登录、课表与情侣课表、成绩与考试、空教室、提醒与组件、本地占用与校外访问。">
 <link rel="icon" type="image/png" href="assets/app-icon.png">
 <link rel="apple-touch-icon" href="assets/app-icon.png">
-<link rel="stylesheet" href="assets/pages.css?v=4145">
+<link rel="stylesheet" href="assets/pages.css?v=4149">
 <script>
   try {
     var t = localStorage.getItem('hp-theme');
@@ -26,10 +26,8 @@
   <div class="nav">
     <a class="brand" href="index.html"><img class="logo" src="assets/app-icon.png" alt=""><b>海畔</b></a>
     <nav class="links" aria-label="主导航">
-      <a href="index.html#features">功能</a>
-      <a href="index.html#network">网络</a>
-      <a href="docs.html" aria-current="page">使用文档</a>
-      <a href="notes.html">注意事项</a>
+      <a href="docs.html" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>使用文档</a>
+      <a href="notes.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2.8 20h18.4Z"/><path d="M12 9v4M12 17h.01"/></svg>注意事项</a>
     </nav>
     <div class="tools">
       <button class="menu-btn" id="menuBtn" aria-label="打开菜单" aria-expanded="false" aria-controls="mobileMenu">
@@ -49,8 +47,6 @@
 
 <div class="mobile-menu" id="mobileMenu" aria-hidden="true">
   <nav class="m-nav" aria-label="移动端导航">
-    <a href="index.html#features"><span>功能</span><small aria-hidden="true">FEATURES</small></a>
-    <a href="index.html#network"><span>网络</span><small aria-hidden="true">NETWORK</small></a>
     <a href="docs.html" aria-current="page"><span>使用文档</span><small aria-hidden="true">GUIDE</small></a>
     <a href="notes.html"><span>注意事项</span><small aria-hidden="true">NOTICE</small></a>
     <a href="index.html#download"><span>下载</span><small aria-hidden="true">DOWNLOAD</small></a>
@@ -133,7 +129,8 @@
         <p>每个学期的课表独立缓存。成功加载一次后，断网或会话过期时仍能打开最近一次结果；下拉刷新会先展示缓存，再在后台同步在线数据。切换账号会清空课表缓存，避免不同账号的数据混在一起。</p>
         <h3>情侣课表</h3>
         <p>在「我的 → 情侣课表」生成 6 位配对码，让对方在同一 Wi-Fi 或热点下输入即可完成本地配对。配对与同步均在局域网内完成，不经过服务器，只交换课名、时间、地点与周次，不包含学号、姓名、教师与成绩。</p>
-        <p>配对后，课表首页会出现「我 / TA / 合看」三态切换。合看时 TA 的课程以爱心标记；点爱心卡片可以查看同一时段双方的节次、钟点与地点。对方课表超过 7 天未同步时会整体淡化提示。</p>
+        <p>配对后，课表首页会出现「我 / TA / 合看」三态切换。TA 的课程使用中等粉色填充并带爱心标记；合看时，双方同一时段都有课会在我方卡片上标爱心，点爱心卡片可以查看同一时段双方的节次、钟点与地点。对方课表超过 7 天未同步时会整体淡化提示。</p>
+        <p>课程色块按首次出现顺序依次分配，不是随机颜色；同一门课在整张课表里保持同色。粉色专供情侣课表，普通课程不会分配到粉色。</p>
         <div class="callout warn">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 4v10"/><circle cx="12" cy="19" r="1"/></svg>
           <div><b>Beta 功能</b><br>情侣课表稳定性仍在测试。部分路由器开启 AP 隔离时无法互相发现，可改用手机热点；解除配对后需要重新生成配对码。</div>
@@ -254,7 +251,7 @@
     <span>海畔</span>
     <span><a href="docs.html">使用文档</a> · <a href="notes.html">注意事项</a> · <a href="https://github.com/QingYu327/HaiPan" target="_blank" rel="noopener">GitHub</a></span>
   </div>
-  <p class="powered">Powered By XIUHONG &amp; KJCXXH</p>
+  <p class="powered">Powered By XIUHONG</p>
 </footer>
 
 <script src="assets/pages.js?v=4145"></script>

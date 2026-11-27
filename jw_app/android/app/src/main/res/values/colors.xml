@@ -1,15 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 半透明液态玻璃底：约 72% 不透明度，让桌面壁纸隐约透出 -->
-    <color name="widget_bg">#B8F7F9FA</color>
+    <!-- 小组件初始布局用色（首次刷新后由原生按所选外观覆盖） -->
     <color name="widget_text">#1E2C35</color>
     <color name="widget_muted">#4C5E6A</color>
     <color name="widget_hairline">#D8E1E7</color>
     <color name="widget_accent">#35678F</color>
-
-    <color name="widget_glass_shadow">#1A1E2C35</color>
-    <color name="widget_glass_highlight">#73FFFFFF</color>
-    <color name="widget_glass_border">#99FFFFFF</color>
-    <color name="widget_panel">#33FFFFFF</color>
     <color name="widget_divider">#241E2C35</color>
+
+    <!-- 液态玻璃：浅色外观 -->
+    <color name="widget_liq_fill_top">#1FFFFFFF</color>
+    <color name="widget_liq_fill_bottom">#12EAF2F7</color>
+    <color name="widget_liq_sheen">#73FFFFFF</color>
+    <color name="widget_liq_glow">#26A9CDE4</color>
+    <color name="widget_liq_top">#59FFFFFF</color>
+    <color name="widget_liq_panel">#3DFFFFFF</color>
+    <color name="widget_liq_panel_top">#4DFFFFFF</color>
+    <color name="widget_liq_text_light">#14252E</color>
+    <color name="widget_liq_muted_light">#465A66</color>
+    <color name="widget_liq_accent_light">#2F6288</color>
+    <color name="widget_liq_divider_light">#1F15252E</color>
+
+    <!-- 液态玻璃：深色外观 -->
+    <color name="widget_liq_fill_top_dark">#1F121A20</color>
+    <color name="widget_liq_fill_bottom_dark">#120E1419</color>
+    <color name="widget_liq_sheen_dark">#2EFFFFFF</color>
+    <color name="widget_liq_glow_dark">#245D8FA8</color>
+    <color name="widget_liq_top_dark">#26FFFFFF</color>
+    <color name="widget_liq_panel_dark">#21FFFFFF</color>
+    <color name="widget_liq_panel_top_dark">#2EFFFFFF</color>
+    <color name="widget_liq_text_dark">#F0F6F9</color>
+    <color name="widget_liq_muted_dark">#B0C2CC</color>
+    <color name="widget_liq_accent_dark">#9CC6E2</color>
+    <color name="widget_liq_divider_dark">#24FFFFFF</color>
 </resources>
