@@ -15,6 +15,7 @@
 
 ### 修改
 - 新增 `docs/release_notes_v1.0.3.md`：面向用户的更新日志准备稿，暂不发布 Release / 不打 tag。
+- Release 文档只保留 App 相关更新，不写官网改动。
 - `docs/INDEX.md` 补全 v1.0.2、v1.0.3 更新日志索引，改动记录更新到 Batch109。
 - 暂不改 `pubspec.yaml` 版本号与构建号，正式发版时再确定。
 
