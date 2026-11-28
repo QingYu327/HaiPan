@@ -54,8 +54,10 @@
   （192.168.6.206:43335），启动与设置页显示正常。
 - 真机无线调试端口在验证中途断开，未完成红色光晕等临时视觉微调的截图确认；相关光晕已按用户要求移除。
 
-### 遗留
-- 本次未推送仓库、未发 Release / tag；官网改动需与 App 分开发布。
+### 推送
+- App 全量仓库 `QingYu327/GDOU-APP`（`old-gdou`，main）：`19cee7e`（全量）。
+- 官网 `QingYu327/haipan-website`（main）：`58a57c2`；Gitee `heaven-does-not-move/haipan-website`（master）：`58a57c2`。
+- 未发 Release / tag；官网与 App 分开发布。
 
 ## 2026-11-27 · Batch110：1.0.3 发版准备（私有仓库）
 
