@@ -138,9 +138,7 @@ class UpdateApi {
   }
 
   String _notesOf(Map<String, dynamic> data) {
-    var notes = '${data['body'] ?? ''}'.trim();
-    if (notes.length > 800) notes = '${notes.substring(0, 800)}…';
-    return notes;
+    return '${data['body'] ?? ''}'.trim();
   }
 }
 
