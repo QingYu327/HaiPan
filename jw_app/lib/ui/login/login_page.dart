@@ -11,9 +11,11 @@ import '../../api/cas_auth.dart';
 import '../../api/jw_client.dart';
 import '../../api/usage_api.dart';
 import '../../providers/session_provider.dart';
+import '../../providers/settings_provider.dart';
 import '../../theme/ink_page_transition.dart';
 import '../../theme/ink_tokens.dart';
 import '../../util/app_log.dart';
+import '../../util/auto_login.dart';
 import '../../util/campus_tunnel.dart';
 import '../../util/webview_proxy.dart';
 import '../widgets/app_icons.dart';
@@ -77,11 +79,41 @@ class _LoginPageState extends ConsumerState<LoginPage>
   String _captchaCheckedFor = '';
   DateTime? _captchaCheckedAt;
 
+  /// 自动登录本次启动只尝试一次，避免失败后反复提交
+  bool _autoTried = false;
+
   @override
   void initState() {
     super.initState();
     _userCtrl.text = ref.read(sessionProvider).savedUsername;
-    WidgetsBinding.instance.addPostFrameCallback((_) => _preload());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _bootstrap());
+  }
+
+  Future<void> _bootstrap() async {
+    if (await _maybeAutoLogin()) return;
+    await _preload();
+  }
+
+  /// 开启自动登录且本机存有加密凭据时，自动填表并提交一次。
+  /// 需要验证码 / 多因子时交给用户手动完成，不反复重试。
+  Future<bool> _maybeAutoLogin() async {
+    if (!mounted || _autoTried) return false;
+    _autoTried = true;
+    if (!ref.read(settingsProvider).autoLogin) return false;
+    final cred = await AutoLoginVault.read();
+    if (cred == null || !mounted) return false;
+    // 主动退出登录后不自动登录，尊重用户明确的选择
+    if (!await ref.read(sessionProvider.notifier).canSilentSso()) return false;
+    if (await SessionNotifier.autoLoginRecentlyFailed()) {
+      AppLog.d('登录', '自动登录刚失败过，跳过本次尝试');
+      return false;
+    }
+    AppLog.d('登录', '自动登录：使用本机加密凭据续登 ${cred.username}');
+    _userCtrl.text = cred.username;
+    _pwdCtrl.text = cred.password;
+    if (mounted) setState(() {});
+    await _submit();
+    return true;
   }
 
   /// 预检：之前登录过时提前建立通道并判断该设备是否需要验证码，
@@ -305,6 +337,11 @@ class _LoginPageState extends ConsumerState<LoginPage>
       AppLog.d('登录', '密码校验 ${swLogin.elapsedMilliseconds}ms');
       await ref.read(sessionProvider.notifier).loginWithSso(cookies);
       AppLog.d('登录', '原生统一身份认证登录成功，总耗时 ${sw.elapsedMilliseconds}ms');
+      // 用户开启了「自动登录」时才把凭据写入系统加密存储
+      if (ref.read(settingsProvider).autoLogin) {
+        await AutoLoginVault.save(username, password);
+        AppLog.d('登录', '自动登录凭据已加密保存');
+      }
       if (!mounted) return;
       if (Navigator.of(context).canPop()) {
         Navigator.of(context).pop(true);

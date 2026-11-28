@@ -15,6 +15,8 @@ Future<bool> showInkDialog(
   String cancelText = '取消',
   String confirmText = '确定',
   bool danger = false,
+  double width = 270,
+  TextAlign messageAlign = TextAlign.center,
 }) async {
   final result = await showGeneralDialog<bool>(
     context: context,
@@ -28,6 +30,8 @@ Future<bool> showInkDialog(
       cancelText: cancelText,
       confirmText: confirmText,
       danger: danger,
+      width: width,
+      messageAlign: messageAlign,
     ),
     transitionBuilder: (ctx, animation, _, child) {
       final fade = CurvedAnimation(
@@ -60,6 +64,8 @@ class _InkDialog extends StatelessWidget {
     required this.cancelText,
     required this.confirmText,
     required this.danger,
+    required this.width,
+    required this.messageAlign,
   });
 
   final String title;
@@ -67,6 +73,8 @@ class _InkDialog extends StatelessWidget {
   final String cancelText;
   final String confirmText;
   final bool danger;
+  final double width;
+  final TextAlign messageAlign;
 
   @override
   Widget build(BuildContext context) {
@@ -79,10 +87,10 @@ class _InkDialog extends StatelessWidget {
         backgroundColor: scheme.surface,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 56),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 28),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         child: Container(
-          width: 270,
+          width: width,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(14),
             border: Border.all(color: ink.hairline, width: InkStroke.hairline),
@@ -108,9 +116,10 @@ class _InkDialog extends StatelessWidget {
                       const SizedBox(height: 8),
                       Text(
                         message!,
-                        textAlign: TextAlign.center,
+                        textAlign: messageAlign,
                         style: InkTextStyles.caption.copyWith(
                           color: scheme.onSurfaceVariant,
+                          height: 1.55,
                         ),
                       ),
                     ],

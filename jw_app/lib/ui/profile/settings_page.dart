@@ -43,6 +43,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       showBack: true,
       title: '设置',
       children: [
+        const InkSectionHeader(title: '账号与安全'),
+        _securitySection(context, ref, s),
         const InkSectionHeader(title: '外观'),
         InkCard(
           child: Column(
@@ -261,6 +263,60 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         const SizedBox(height: InkSpacing.l),
       ],
     );
+  }
+
+  /// 账号与安全：自动登录开关（凭据本机加密保存，开启前必须确认风险）
+  Widget _securitySection(BuildContext context, WidgetRef ref, AppSettings s) {
+    return InkCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        children: [
+          InkSettingTile(
+            title: '自动登录',
+            subtitle: '会话失效时用本机加密凭据自动续登',
+            icon: AppIcons.lock,
+            iconTone: InkTone.info,
+            trailing: Switch(
+              value: s.autoLogin,
+              onChanged: (v) => _toggleAutoLogin(context, ref, v),
+            ),
+            showDivider: false,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _toggleAutoLogin(
+      BuildContext context, WidgetRef ref, bool on) async {
+    final notifier = ref.read(settingsProvider.notifier);
+    if (!on) {
+      await notifier.setAutoLogin(false);
+      if (context.mounted) {
+        showInkToast(context, '已关闭自动登录，并删除本机保存的密码');
+      }
+      return;
+    }
+    final ok = await showInkDialog(
+      context,
+      title: '开启自动登录？',
+      message: '开启后，账号和密码会用系统加密存储（Android Keystore）保存在本机，'
+          '仅用于会话失效时自动续登。\n\n'
+          '请注意：\n'
+          '• 共用设备或手机可能借给他人时，不建议开启；\n'
+          '• 学校要求验证码或多因子认证时，仍需手动登录；\n'
+          '• 卸载 App 或清除应用数据会一并删除已保存的凭据；\n'
+          '• 关闭开关会立即删除本机保存的密码。',
+      confirmText: '同意并开启',
+      danger: true,
+      width: 320,
+      messageAlign: TextAlign.start,
+    );
+    if (!ok) return;
+    await notifier.setAutoLogin(true);
+    if (context.mounted) {
+      showInkToast(context, '已开启自动登录，下次手动登录后开始保存凭据');
+    }
   }
 
   /// 当前学期开学日（用于校准周数）

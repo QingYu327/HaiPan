@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../util/app_log.dart';
+import '../util/auto_login.dart';
 import '../util/home_widget.dart';
 import '../util/lesson_notifier.dart';
 import '../util/section_times.dart';
@@ -23,6 +24,7 @@ class AppSettings {
   final int partnerViewMode; // 首页课表视图：0 我 / 1 TA / 2 合看
   final int widgetSkin; // 桌面小组件外观：0 跟随系统 / 1 浅色玻璃 / 2 深色玻璃
   final int widgetOpacity; // 桌面小组件不透明度 0~100（越大越厚实）
+  final bool autoLogin; // 会话过期时使用本机加密凭据尝试自动登录
 
   // 自定义背景：ink=默认宣纸，其余为预设渐变；solid=纯色，image=图片
   final String backgroundStyle;
@@ -45,6 +47,7 @@ class AppSettings {
     this.partnerViewMode = 2,
     this.widgetSkin = 0,
     this.widgetOpacity = 60,
+    this.autoLogin = false,
     this.backgroundStyle = 'ink',
     this.backgroundSeed = 0xFFF7F9FA,
     this.backgroundImage = '',
@@ -68,6 +71,7 @@ class AppSettings {
     int? partnerViewMode,
     int? widgetSkin,
     int? widgetOpacity,
+    bool? autoLogin,
     String? backgroundStyle,
     int? backgroundSeed,
     String? backgroundImage,
@@ -90,6 +94,7 @@ class AppSettings {
         partnerViewMode: partnerViewMode ?? this.partnerViewMode,
         widgetSkin: widgetSkin ?? this.widgetSkin,
         widgetOpacity: widgetOpacity ?? this.widgetOpacity,
+        autoLogin: autoLogin ?? this.autoLogin,
         backgroundStyle: backgroundStyle ?? this.backgroundStyle,
         backgroundSeed: backgroundSeed ?? this.backgroundSeed,
         backgroundImage: backgroundImage ?? this.backgroundImage,
@@ -112,6 +117,7 @@ class SettingsController extends Notifier<AppSettings> {
   static const _kPartnerView = 'settings_partner_view_mode';
   static const _kWidgetSkin = 'settings_widget_skin';
   static const _kWidgetOpacity = 'settings_widget_opacity';
+  static const _kAutoLogin = 'settings_auto_login';
   static const _kBgStyle = 'settings_bg_style';
   static const _kBgSeed = 'settings_bg_seed';
   static const _kBgImage = 'settings_bg_image';
@@ -147,6 +153,7 @@ class SettingsController extends Notifier<AppSettings> {
     await p.setInt(_kPartnerView, s.partnerViewMode);
     await p.setInt(_kWidgetSkin, s.widgetSkin);
     await p.setInt(_kWidgetOpacity, s.widgetOpacity);
+    await p.setBool(_kAutoLogin, s.autoLogin);
     await p.setString(_kBgStyle, s.backgroundStyle);
     await p.setInt(_kBgSeed, s.backgroundSeed);
     await p.setString(_kBgImage, s.backgroundImage);
@@ -183,6 +190,7 @@ class SettingsController extends Notifier<AppSettings> {
       partnerViewMode: p.getInt(_kPartnerView) ?? 2,
       widgetSkin: (p.getInt(_kWidgetSkin) ?? 0).clamp(0, 2),
       widgetOpacity: (p.getInt(_kWidgetOpacity) ?? 60).clamp(0, 100),
+      autoLogin: p.getBool(_kAutoLogin) ?? false,
       backgroundStyle: p.getString(_kBgStyle) ?? 'ink',
       backgroundSeed: p.getInt(_kBgSeed) ?? 0xFFF7F9FA,
       // 旧版本可能存过在线链接，现已只支持本地图片，直接丢弃。
@@ -284,6 +292,16 @@ class SettingsController extends Notifier<AppSettings> {
     AppLog.d('设置', '小组件不透明度改为 $n%');
     await _persist(state);
     await HomeWidgetSync.refresh();
+  }
+
+  /// 自动登录：开启后把账号密码写入系统加密存储，会话失效时静默续登；
+  /// 关闭时立即删除已保存的凭据。
+  Future<void> setAutoLogin(bool on) async {
+    if (on == state.autoLogin) return;
+    state = state.copyWith(autoLogin: on);
+    AppLog.d('设置', '自动登录${on ? '开启' : '关闭'}');
+    await _persist(state);
+    if (!on) await AutoLoginVault.clear();
   }
 
   /// 用户自定义各节上课 / 下课时间

@@ -24,6 +24,13 @@ class AppLog {
   static final List<String> _entries = [];
   static File? _file;
 
+  /// 初始化完成前禁止落盘，避免用仅含启动日志的短列表覆盖历史日志
+  static bool _ready = false;
+  static bool _dirty = false;
+
+  /// 串行写入队列：并发写会让旧内容覆盖新内容
+  static Future<void> _writes = Future<void>.value();
+
   /// 学号等长数字串脱敏：保留前 2 后 2，中间用 * 代替。
   /// 日志、导出、界面展示统一走这里，避免任何学号以明文落盘或外发。
   static String mask(String text) {
@@ -51,9 +58,9 @@ class AppLog {
   static Future<void> init() async {
     try {
       final dir = await getApplicationSupportDirectory();
-      _file = File('${dir.path}/app.log');
-      if (_file!.existsSync()) {
-        final s = await _file!.readAsString();
+      final file = File('${dir.path}/app.log');
+      if (file.existsSync()) {
+        final s = await file.readAsString();
         if (s.isNotEmpty) {
           // 旧版本日志里可能已有明文，读取时统一脱敏一次
           _entries.addAll(
@@ -64,6 +71,7 @@ class AppLog {
           );
         }
       }
+      _file = file;
     } catch (_) {
       // 目录不可用时仅保留内存日志
     }
@@ -73,6 +81,7 @@ class AppLog {
       debugDetail = p.getBool(_detKey) ?? true;
     } catch (_) {}
     _prune();
+    _ready = true;
     await _persist();
 
     FlutterError.onError = (details) {
@@ -127,11 +136,27 @@ class AppLog {
   }
 
   static Future<void> _persist() async {
-    try {
-      await _file?.writeAsString(
-          (_entries.isEmpty) ? '' : '${_entries.join('\n')}\n',
-          flush: true);
-    } catch (_) {}
+    if (!_ready) {
+      _dirty = true;
+      return;
+    }
+    final file = _file;
+    if (file == null) return;
+    _dirty = false;
+    final text = _entries.isEmpty ? '' : '${_entries.join('\n')}\n';
+    // 排队写入并等待前一次完成，避免并发截断历史日志
+    _writes = _writes.then((_) async {
+      try {
+        await file.writeAsString(text, flush: true);
+      } catch (_) {}
+    });
+    await _writes;
+  }
+
+  /// 立即把当前日志写入磁盘（退出登录、切后台前调用）
+  static Future<void> flush() async {
+    if (_dirty) await _persist();
+    await _writes;
   }
 
   /// 设置日志保留天数并立即清理

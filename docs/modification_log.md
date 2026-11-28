@@ -11,6 +11,52 @@
 > 6. 遗留问题与下一步。
 > 新批次写在最上方（最新在前）。
 
+## 2026-11-28 · Batch111：日志丢失修复 + 自动登录开关
+
+### 1. 退出登录 / 掉线后历史日志丢失（P1）
+- 根因：`AppLog.init()` 先赋值 `_file` 再异步读取 `app.log`。读取期间设置、提醒、通道等
+  初始化已经产生新日志并触发落盘，用「只含本次启动日志的短列表」覆盖了整个文件；
+  进程被系统回收后重启（掉线后重新打开）就会看到旧日志消失。
+- `app_log.dart`：改为先读完历史文件再赋值 `_file`；新增 `_ready` / `_dirty` 标记与串行写队列
+  `_writes`，未就绪时只记脏标记、不写盘；新增 `AppLog.flush()`。
+- `session_provider.dart`：`logout()`、`resetForRepair()` 开头先 `AppLog.flush()` 再清会话，
+  避免退出过程中进程被回收导致最后一段日志未落盘。
+- 现在日志只会在用户手动清空、或超过「日志保留」天数时删除。
+
+### 2. 自动登录开关（加密凭据）
+- 新增 `lib/util/auto_login.dart`：`AutoLoginVault` 基于 `flutter_secure_storage`
+  （Android Keystore）保存账号密码，仅在开关开启时写入，关闭立即删除。
+- `AppSettings` 新增 `autoLogin`（持久化 `settings_auto_login`，默认关闭）；
+  `SettingsController.setAutoLogin()` 负责落盘并在关闭时清空凭据。
+- 设置页新增「账号与安全 → 自动登录」：开启前必须通过风险确认弹窗，告知凭据本机加密、
+  共用设备不建议、验证码/多因子仍需手动、卸载或清数据会删除、关闭即删密码。
+- 登录页：表单登录成功后按开关保存凭据；进入登录页时若开关开启且本机有凭据，
+  自动填表并提交一次（`_maybeAutoLogin`）。
+- 会话侧：`_probeInBackground()` 探测失败后调用 `_tryAutoRelogin()`，用加密凭据走
+  CAS 表单接口静默重登；需要验证码或多因子时放弃并转手动；失败后 2 分钟内不再重试
+  （`autoLoginRecentlyFailed`），避免连续撞密码。
+- 主动退出登录仍写入 `_kAutoSso=false`，不会自动登录；开启开关后需下一次手动登录才真正保存凭据。
+
+### 3. 弹窗排版
+- `showInkDialog` 新增可选 `width` 与 `messageAlign` 参数，默认值保持不变；
+  自动登录风险弹窗改用 320 宽、文案左对齐、行高 1.55，项目符号不再居中参差。
+
+### 4. 日志系统与官网同步
+- 新增功能均接入 `AppLog`：开关变更（设置）、自动登录尝试/成功/失败（登录、会话）、
+  凭据保存（登录），日志页模块筛选会自动出现对应 tag。
+- `docs/release_notes_v1.0.3.md` 新增「登录与会话」；官网仅在 `site/docs.html`（首次登录）
+  与 `site/notes.html`（账号与设备）补充自动登录说明，首页不加功能条目；重要风险使用
+  `pages.css` 新增的 `.critical` 红色加粗样式（浅色 / 深色主题各自取值）。
+
+### 验证
+- `flutter analyze`：No issues found；`flutter test`：All tests passed。
+- `flutter build apk --release --split-per-abi`：通过；arm64 包已安装到真机
+  （192.168.6.206:43335），启动与设置页显示正常。
+- 真机无线调试端口在验证中途断开，未完成红色光晕等临时视觉微调的截图确认；相关光晕已按用户要求移除。
+
+### 遗留
+- 本次未推送仓库、未发 Release / tag；官网改动需与 App 分开发布。
+
 ## 2026-11-27 · Batch110：1.0.3 发版准备（私有仓库）
 
 ### 修改

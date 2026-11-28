@@ -11,11 +11,13 @@ import '../api/jw_apis.dart';
 import '../api/usage_api.dart';
 import '../models/models.dart';
 import '../util/app_log.dart';
+import '../util/auto_login.dart';
 import '../util/campus_tunnel.dart';
 import '../util/lesson_notifier.dart';
 import '../util/local_cache.dart';
 import '../util/term_utils.dart';
 import 'data_providers.dart';
+import 'settings_provider.dart';
 
 enum SessionStatus { unknown, loggedIn, loggedOut }
 
@@ -190,6 +192,7 @@ class SessionNotifier extends Notifier<SessionState> {
         return;
       }
       await ref.read(jwClientProvider).clearCookies();
+      if (await _tryAutoRelogin(username)) return;
       if (state.status == SessionStatus.loggedIn) {
         AppLog.w('会话', '后台握手失败，保留主页面并提示续期');
         state = state.copyWith(
@@ -237,6 +240,59 @@ class SessionNotifier extends Notifier<SessionState> {
   Future<bool> canSilentSso() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getBool(_kAutoSso) ?? false;
+  }
+
+  /// 最近一次自动登录失败的毫秒时间戳键：用于避免会话侧刚失败、
+  /// 登录页又立刻重试，短时间内连续撞密码错误。
+  static const _kAutoFail = 'jw.auto_login_fail_at';
+
+  /// 两分钟内自动登录失败过则不再重试，交给用户手动登录。
+  static Future<bool> autoLoginRecentlyFailed() async {
+    final prefs = await SharedPreferences.getInstance();
+    final ts = prefs.getInt(_kAutoFail) ?? 0;
+    if (ts == 0) return false;
+    return DateTime.now().millisecondsSinceEpoch - ts < 120000;
+  }
+
+  /// 用本机加密凭据静默重新登录（仅在「自动登录」开关开启且未主动退出时）。
+  /// 需要验证码或多因子认证时放弃，交由用户手动完成。
+  Future<bool> _tryAutoRelogin(String username) async {
+    if (!ref.read(settingsProvider).autoLogin) return false;
+    if (!await canSilentSso()) return false;
+    final cred = await AutoLoginVault.read();
+    if (cred == null) return false;
+    if (await autoLoginRecentlyFailed()) return false;
+    final sw = Stopwatch()..start();
+    try {
+      final user = cred.username.isNotEmpty ? cred.username : username;
+      await ref
+          .read(campusTunnelProvider)
+          .adapt(ref.read(jwClientProvider), xh: user);
+      final cas = ref.read(casAuthProvider);
+      if (!cas.prepared) await cas.prepare();
+      if (await cas.checkNeedCaptcha(user)) {
+        AppLog.w('会话', '自动登录需要验证码，转为手动登录');
+        return false;
+      }
+      final cookies = await cas.login(
+        username: user,
+        password: cred.password,
+        captcha: '',
+      );
+      await loginWithSso(cookies);
+      AppLog.d('会话', '自动登录成功 ${sw.elapsedMilliseconds}ms');
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_kAutoFail);
+      return true;
+    } on MfaRequiredException {
+      AppLog.w('会话', '自动登录需要多因子验证，转为手动登录');
+      return false;
+    } catch (e) {
+      AppLog.w('会话', '自动登录失败：$e');
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_kAutoFail, DateTime.now().millisecondsSinceEpoch);
+      return false;
+    }
   }
 
   /// 登录成功后：拉课表取学籍、补学院/性别、落盘并刷新数据。
@@ -314,6 +370,8 @@ class SessionNotifier extends Notifier<SessionState> {
 
   Future<void> logout() async {
     AppLog.d('会话', '退出登录');
+    // 退出前后可能伴随进程被系统回收：先把日志落盘，避免历史日志丢失
+    await AppLog.flush();
     // 先注销教务会话（/logout 依赖当前 jw Cookie），再注销统一身份认证；
     // 反过来先清 CAS 会话会让教务侧判定失效，/logout 拿不到会话就不生效，
     // 只清本地则会让服务端保留在线记录，重新登录时出现重复登录
@@ -337,6 +395,8 @@ class SessionNotifier extends Notifier<SessionState> {
   /// 异常自修复：清空 Cookie 与本地学籍缓存，重置全部数据 provider，
   /// 保留学号便于重新登录（等价于"干净地回到登录页"）
   Future<void> resetForRepair() async {
+    AppLog.d('会话', '异常修复：清理本地会话');
+    await AppLog.flush();
     try {
       await ref.read(jwClientProvider).clearCookies();
     } catch (_) {

@@ -50,6 +50,7 @@ dependencies:
   uuid: ^4.5.1
   # 新版统一身份认证登录（内嵌 WebView 读取 Cookie）
   webview_flutter: ^4.14.1
+  flutter_secure_storage: ^11.2.0
 
 dependency_overrides:
   # 2.3.x 依赖 jni（需 NDK 28.2，本机无且沙箱禁装）；2.2.x 无原生依赖
