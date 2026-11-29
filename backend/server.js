@@ -293,8 +293,11 @@ function rateLimited(kind, req, xh, now) {
   const rule = RATE[kind];
   if (!rule) return false;
   const ip = clientIp(req);
-  if (bumpRate(`${kind}|${ip}`, now, rule.ipMinute, rule.ipDay)) return true;
-  return bumpRate(`${kind}|${ip}|${xh}`, now, rule.keyMinute, rule.keyDay);
+  const blocked =
+    bumpRate(`${kind}|${ip}`, now, rule.ipMinute, rule.ipDay) ||
+    bumpRate(`${kind}|${ip}|${xh}`, now, rule.keyMinute, rule.keyDay);
+  if (blocked) console.log('rate limited', kind, maskId(xh));
+  return blocked;
 }
 
 function pruneRate(now) {
@@ -349,6 +352,8 @@ async function handle(req, res) {
     if (!known) {
       state.devices[xh] = { publicKey, createdAt: now };
       await save();
+      // 新设备登记留痕（学号脱敏），方便排查「登录不上」
+      console.log('device new', maskId(xh));
     } else if (known.publicKey !== publicKey) {
       known.publicKey = publicKey;
       known.updatedAt = now;
@@ -392,10 +397,12 @@ async function handle(req, res) {
     const record = challenges.get(challenge);
     if (!record || record.xh !== xh || record.expires <= now) {
       challenges.delete(challenge);
+      console.log('auth verify expired', maskId(xh));
       return send(res, 401, { error: 'challenge_expired' });
     }
     challenges.delete(challenge); // 一次性，防重放
     if (!verifySignature(xh, challenge, signature)) {
+      console.log('auth verify bad signature', maskId(xh));
       return send(res, 401, { error: 'bad_signature' });
     }
     const token = crypto.randomBytes(24).toString('hex');
@@ -470,10 +477,13 @@ async function handle(req, res) {
     if (xh !== session.xh && !isAdmin) {
       return send(res, 403, { error: 'forbidden' });
     }
+    const appOk = appAllowed(xh);
+    // 准入拒绝留痕：只看学号是否在 allow_app，方便排查「登录不上」
+    if (!appOk) console.log('gate deny app', maskId(xh));
     return send(res, 200, {
       select: !listOf('block_select').includes(xh),
       updateBlock: listOf('block_update').includes(xh),
-      app: appAllowed(xh),
+      app: appOk,
     });
   }
 
