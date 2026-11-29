@@ -58,6 +58,10 @@ class SessionState {
 /// 会话失效提醒信号：SessionNotifier 每次失效自增，main 监听后弹出提示
 final sessionExpiredSignalProvider = StateProvider<int>((ref) => 0);
 
+/// 用户点过「稍后」后记住，避免每次打开 App 都重复提醒；
+/// 成功登录后清除，下一次新的失效仍会提示。
+const String kSessionExpiredAck = 'jw.session_expired_ack';
+
 /// 会话：启动时用历史 Cookie 探测登录态；登录成功后拉课表拿学籍信息
 class SessionNotifier extends Notifier<SessionState> {
   static const _kStudent = 'jw.student';
@@ -297,6 +301,9 @@ class SessionNotifier extends Notifier<SessionState> {
 
   /// 登录成功后：拉课表取学籍、补学院/性别、落盘并刷新数据。
   Future<void> _completeLogin(String username) async {
+    // 登录成功：清除「稍后」记忆，下次再失效仍会提醒
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(kSessionExpiredAck);
     // 登录成功：拉一次课表取学籍信息（xsxx）
     StudentInfo student;
     try {
@@ -334,7 +341,6 @@ class SessionNotifier extends Notifier<SessionState> {
     }
     // 以课表实际学号为准；只有拿不到时才回退到传入值（可能是上一个账号）
     final effectiveUser = student.xh.isNotEmpty ? student.xh : username;
-    final prefs = await SharedPreferences.getInstance();
     final prevUser = prefs.getString(_kUsername) ?? '';
     if (prevUser.isNotEmpty && prevUser != effectiveUser) {
       // 切换账号：清掉上一账号的离线缓存与已排提醒，避免串号

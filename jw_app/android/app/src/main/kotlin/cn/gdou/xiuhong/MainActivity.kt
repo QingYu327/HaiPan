@@ -506,6 +506,7 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 if (call.method == "refresh") {
                     ScheduleWidgetBase.refreshAll(this)
+                    ScheduleWidgetBase.syncPetAlarm(this)
                     result.success(true)
                 } else {
                     result.notImplemented()

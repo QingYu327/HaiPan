@@ -22,8 +22,10 @@ class AppSettings {
   final int examRemindMinutes; // 考试提醒提前分钟数
   final List<SectionTime> sectionTimes; // 各节上课 / 下课时间
   final int partnerViewMode; // 首页课表视图：0 我 / 1 TA / 2 合看
-  final int widgetSkin; // 桌面小组件外观：0 跟随系统 / 1 浅色玻璃 / 2 深色玻璃
   final int widgetOpacity; // 桌面小组件不透明度 0~100（越大越厚实）
+  final bool petEnabled; // 桌面小组件左侧是否显示像素宠物
+  final int petType; // 0 随机 / 1 海鸥 / 2 猫 / 3 鲸鱼 / 4 寄居蟹
+  final bool petMotion; // 每分钟切换宠物动作（1 分钟闹钟）
   final bool autoLogin; // 会话过期时使用本机加密凭据尝试自动登录
 
   // 自定义背景：ink=默认宣纸，其余为预设渐变；solid=纯色，image=图片
@@ -45,8 +47,10 @@ class AppSettings {
     this.examRemindMinutes = 30,
     this.sectionTimes = kDefaultSectionTimes,
     this.partnerViewMode = 2,
-    this.widgetSkin = 0,
     this.widgetOpacity = 60,
+    this.petEnabled = true,
+    this.petType = 0,
+    this.petMotion = false,
     this.autoLogin = false,
     this.backgroundStyle = 'ink',
     this.backgroundSeed = 0xFFF7F9FA,
@@ -69,8 +73,10 @@ class AppSettings {
     int? examRemindMinutes,
     List<SectionTime>? sectionTimes,
     int? partnerViewMode,
-    int? widgetSkin,
     int? widgetOpacity,
+    bool? petEnabled,
+    int? petType,
+    bool? petMotion,
     bool? autoLogin,
     String? backgroundStyle,
     int? backgroundSeed,
@@ -92,8 +98,10 @@ class AppSettings {
         examRemindMinutes: examRemindMinutes ?? this.examRemindMinutes,
         sectionTimes: sectionTimes ?? this.sectionTimes,
         partnerViewMode: partnerViewMode ?? this.partnerViewMode,
-        widgetSkin: widgetSkin ?? this.widgetSkin,
         widgetOpacity: widgetOpacity ?? this.widgetOpacity,
+        petEnabled: petEnabled ?? this.petEnabled,
+        petType: petType ?? this.petType,
+        petMotion: petMotion ?? this.petMotion,
         autoLogin: autoLogin ?? this.autoLogin,
         backgroundStyle: backgroundStyle ?? this.backgroundStyle,
         backgroundSeed: backgroundSeed ?? this.backgroundSeed,
@@ -115,8 +123,10 @@ class SettingsController extends Notifier<AppSettings> {
   static const _kExamMin = 'settings_exam_remind_min';
   static const _kSectionTimes = 'settings_section_times';
   static const _kPartnerView = 'settings_partner_view_mode';
-  static const _kWidgetSkin = 'settings_widget_skin';
   static const _kWidgetOpacity = 'settings_widget_opacity';
+  static const _kPetEnabled = 'settings_pet_enabled';
+  static const _kPetType = 'settings_pet_type';
+  static const _kPetMotion = 'settings_pet_motion';
   static const _kAutoLogin = 'settings_auto_login';
   static const _kBgStyle = 'settings_bg_style';
   static const _kBgSeed = 'settings_bg_seed';
@@ -151,8 +161,10 @@ class SettingsController extends Notifier<AppSettings> {
     await p.setInt(_kExamMin, s.examRemindMinutes);
     await p.setString(_kSectionTimes, SectionTimes.encode(s.sectionTimes));
     await p.setInt(_kPartnerView, s.partnerViewMode);
-    await p.setInt(_kWidgetSkin, s.widgetSkin);
     await p.setInt(_kWidgetOpacity, s.widgetOpacity);
+    await p.setBool(_kPetEnabled, s.petEnabled);
+    await p.setInt(_kPetType, s.petType);
+    await p.setBool(_kPetMotion, s.petMotion);
     await p.setBool(_kAutoLogin, s.autoLogin);
     await p.setString(_kBgStyle, s.backgroundStyle);
     await p.setInt(_kBgSeed, s.backgroundSeed);
@@ -188,8 +200,10 @@ class SettingsController extends Notifier<AppSettings> {
       examRemindMinutes: p.getInt(_kExamMin) ?? 30,
       sectionTimes: sectionTimes,
       partnerViewMode: p.getInt(_kPartnerView) ?? 2,
-      widgetSkin: (p.getInt(_kWidgetSkin) ?? 0).clamp(0, 2),
       widgetOpacity: (p.getInt(_kWidgetOpacity) ?? 60).clamp(0, 100),
+      petEnabled: p.getBool(_kPetEnabled) ?? true,
+      petType: (p.getInt(_kPetType) ?? 0).clamp(0, 4),
+      petMotion: p.getBool(_kPetMotion) ?? false,
       autoLogin: p.getBool(_kAutoLogin) ?? false,
       backgroundStyle: p.getString(_kBgStyle) ?? 'ink',
       backgroundSeed: p.getInt(_kBgSeed) ?? 0xFFF7F9FA,
@@ -274,22 +288,32 @@ class SettingsController extends Notifier<AppSettings> {
     await _persist(state);
   }
 
-  /// 桌面小组件外观：0 跟随系统 / 1 浅色玻璃 / 2 深色玻璃
-  Future<void> setWidgetSkin(int v) async {
-    final n = v.clamp(0, 2);
-    if (n == state.widgetSkin) return;
-    state = state.copyWith(widgetSkin: n);
-    AppLog.d('设置', '小组件外观改为 ${const ['跟随系统', '浅色玻璃', '深色玻璃'][n]}');
-    await _persist(state);
-    await HomeWidgetSync.refresh();
-  }
-
   /// 桌面小组件不透明度：0 最通透，100 最厚实
   Future<void> setWidgetOpacity(int v) async {
     final n = v.clamp(0, 100);
     if (n == state.widgetOpacity) return;
     state = state.copyWith(widgetOpacity: n);
     AppLog.d('设置', '小组件不透明度改为 $n%');
+    await _persist(state);
+    await HomeWidgetSync.refresh();
+  }
+
+  /// 桌面宠物：一次保存「是否显示」与「形象」。
+  /// 关闭时 type 保持原值，重新打开还能沿用上次的形象。
+  Future<void> setPet({required bool enabled, required int type}) async {
+    final t = type.clamp(0, 4);
+    if (state.petEnabled == enabled && state.petType == t) return;
+    state = state.copyWith(petEnabled: enabled, petType: t);
+    AppLog.d('设置', '桌面宠物${enabled ? '开启，形象 $t' : '关闭'}');
+    await _persist(state);
+    await HomeWidgetSync.refresh();
+  }
+
+  /// 每分钟切换宠物动作：开启后由原生 1 分钟闹钟刷新组件
+  Future<void> setPetMotion(bool on) async {
+    if (on == state.petMotion) return;
+    state = state.copyWith(petMotion: on);
+    AppLog.d('设置', '宠物动作${on ? '开启' : '关闭'}');
     await _persist(state);
     await HomeWidgetSync.refresh();
   }

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  课程色条底图：白色圆角矩形，实际颜色由 RemoteViews 的
+  ImageView#setColorFilter(int) 按课程配色着色。
+  使用 ImageView 而不是裸 View，避免 RemoteViews inflate 失败。
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#FFFFFFFF" />
+    <corners android:radius="2dp" />
+</shape>

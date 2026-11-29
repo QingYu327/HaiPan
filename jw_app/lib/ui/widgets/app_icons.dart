@@ -56,6 +56,7 @@ abstract final class AppIcons {
   static const IconData verified = Icons.verified_outlined;
   static const IconData hourglass = Icons.hourglass_bottom_rounded;
   static const IconData widget = Icons.widgets_outlined;
+  static const IconData pets = Icons.pets_outlined;
 
   // 学业
   static const IconData accountBalance = Icons.account_balance_outlined;

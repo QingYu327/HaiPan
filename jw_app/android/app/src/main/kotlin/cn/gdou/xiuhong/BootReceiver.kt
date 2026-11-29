@@ -16,6 +16,10 @@ class BootReceiver : BroadcastReceiver() {
                     NotificationHelper.rescheduleAll(context.applicationContext)
                 } catch (_: Exception) {
                 }
+                try {
+                    ScheduleWidgetBase.syncPetAlarm(context.applicationContext)
+                } catch (_: Exception) {
+                }
             }
         }
     }

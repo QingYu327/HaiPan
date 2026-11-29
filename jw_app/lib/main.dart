@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api/jw_client.dart';
 import 'providers/session_provider.dart';
@@ -135,7 +136,7 @@ class _JwAppState extends ConsumerState<JwApp> {
         '回到桌面，长按空白处',
         '点「小组件」或「添加工具」',
         '找到「海畔」',
-        '选「今日课表」（仅课表）或「课表 + 考试」拖到桌面',
+        '选「课表 + 考试」（4×2）或「课表 2×2」拖到桌面',
       ],
       confirmText: '回到桌面',
     );
@@ -159,31 +160,10 @@ class _JwAppState extends ConsumerState<JwApp> {
       if (next.status != SessionStatus.unknown) _maybePromptPermissions();
     });
 
-    // 汇话失效提醒：收到信号后弹窗提示，引导去「我的」页重新登录
+    // 会话失效提醒：用户点过「稍后」后本次失效不再重复提醒
     ref.listen<int>(sessionExpiredSignalProvider, (prev, next) {
       if (next == 0 || next == prev) return;
-      final nav = _navKey.currentState;
-      if (nav == null) return;
-      WidgetsBinding.instance.addPostFrameCallback((_) async {
-        final ctx = _navKey.currentContext;
-        if (ctx == null) return;
-        final renew = await showInkDialog(
-          ctx,
-          title: '登录已失效',
-          message: '需要重新登录才能获取在线数据，账号密码已自动回填。',
-          cancelText: '稍后',
-          confirmText: '立即续期',
-        );
-        if (!renew) return;
-        final nav = _navKey.currentState;
-        if (nav != null) {
-          nav.push(
-            InkPageRoute(
-              builder: (_) => const LoginPage(showGuestButton: false),
-            ),
-          );
-        }
-      });
+      _handleSessionExpired();
       ref.read(sessionExpiredSignalProvider.notifier).state = 0;
     });
 
@@ -256,6 +236,35 @@ class _JwAppState extends ConsumerState<JwApp> {
           ),
         },
       ),
+    );
+  }
+
+  /// 登录失效提醒：点「稍后」后写入本地标记，本次失效周期内不再反复弹。
+  /// 用户成功登录后（SessionNotifier._completeLogin）会清除该标记。
+  Future<void> _handleSessionExpired() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool(kSessionExpiredAck) == true) return;
+    if (!mounted) return;
+    // 等当前帧结束再取 Navigator context，避免在 build 期间弹窗
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+    final ctx = _navKey.currentContext;
+    if (ctx == null || !ctx.mounted) return;
+    final renew = await showInkDialog(
+      ctx,
+      title: '登录已失效',
+      message: '需要重新登录才能获取在线数据，账号密码已自动回填。',
+      cancelText: '稍后',
+      confirmText: '立即续期',
+    );
+    if (!ctx.mounted) return;
+    if (!renew) {
+      // 记住「稍后」，下次打开 App 不再重复提醒，直到重新登录成功
+      await prefs.setBool(kSessionExpiredAck, true);
+      return;
+    }
+    _navKey.currentState?.push(
+      InkPageRoute(builder: (_) => const LoginPage(showGuestButton: false)),
     );
   }
 }

@@ -18,7 +18,7 @@
 - **官网**：`site/` 三页静态站（首页 / 使用文档 / 注意事项），GitHub `QingYu327/haipan-website` 由 Netlify 自动部署，Gitee 镜像同步。
 - **设备认证**：Android Keystore 生成 EC P-256 密钥对，私钥不出安全硬件；服务端按学号绑定公钥。管理员学号在公钥不一致时允许覆盖，普通用户需管理端重置。
 - **公网访问**：校内直连；校外走「本地 CONNECT 代理 → WSS 隧道 → NAS → 校园网」。主通道 Cloudflare Tunnel、备用 ME Frp，客户端按延迟自动选路。
-- **桌面小部件**：两个原生 Provider——「今日课表」4×2、「课表 + 考试」4×3，共用 `ScheduleWidgetBase` 渲染。
+- **桌面小部件**：两个原生 Provider——「课表 + 考试」4×2、「课表 2×2」，共用 `ScheduleWidgetBase` 渲染；宽版底部用分隔线隔开考试信息。
 - **数据源与校准**：所有接口均从已登录网页抓包还原；权威契约与校准资料保留在 `docs/api-handoff/`，早期抓包样本目录已在 2026-11 清理。
 - **包名** `cn.gdou.xiuhong`，应用名「海畔」。
 

@@ -65,7 +65,7 @@
                 <action android:name="cn.gdou.xiuhong.action.NOTIFY"/>
             </intent-filter>
         </receiver>
-        <!-- 桌面小组件：课表 + 考试倒计时（完整信息） -->
+        <!-- 桌面小组件：4×2 课表 + 考试 -->
         <receiver
             android:name=".TodayWidgetProvider"
             android:exported="true"
@@ -78,19 +78,23 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_info" />
         </receiver>
-        <!-- 桌面小组件：仅今日课表 -->
+        <!-- 桌面小组件：2×2 紧凑版 -->
         <receiver
-            android:name=".ScheduleOnlyWidgetProvider"
+            android:name=".SmallWidgetProvider"
             android:exported="true"
-            android:label="@string/widget_label_only">
+            android:label="@string/widget_label_small">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
                 <action android:name="cn.gdou.xiuhong.widget.REFRESH"/>
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/widget_info_only" />
+                android:resource="@xml/widget_info_small" />
         </receiver>
+        <!-- 桌面宠物动作闹钟：每分钟刷新一次组件姿势 -->
+        <receiver
+            android:name=".WidgetPetReceiver"
+            android:exported="false" />
         <!-- 开机/应用更新/改时间后重建提醒闹钟 -->
         <receiver
             android:name=".BootReceiver"

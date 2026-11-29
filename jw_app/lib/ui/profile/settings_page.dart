@@ -17,6 +17,7 @@ import '../widgets/ink_notice.dart';
 import '../widgets/ink_page.dart';
 import '../widgets/ink_panel.dart';
 import '../widgets/permission_prompt.dart';
+import '../widgets/pet_picker_dialog.dart';
 import 'section_times_page.dart';
 import 'storage_page.dart';
 
@@ -37,7 +38,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = context.scheme;
     final s = ref.watch(settingsProvider);
     return InkPageScaffold(
       showBack: true,
@@ -46,178 +46,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         const InkSectionHeader(title: '账号与安全'),
         _securitySection(context, ref, s),
         const InkSectionHeader(title: '外观'),
-        InkCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('明暗模式', style: context.tsBodyStrong),
-              const SizedBox(height: InkSpacing.m),
-              SegmentedButton<ThemeMode>(
-                showSelectedIcon: false,
-                expandedInsets: EdgeInsets.zero,
-                style: SegmentedButton.styleFrom(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
-                  textStyle: const TextStyle(
-                    fontSize: 13,
-                    height: 1.2,
-                    fontWeight: FontWeight.w500,
-                  ),
-                  visualDensity: VisualDensity.compact,
-                ),
-                segments: const [
-                  ButtonSegment(
-                      value: ThemeMode.system, label: Text('跟随系统')),
-                  ButtonSegment(value: ThemeMode.light, label: Text('浅色')),
-                  ButtonSegment(value: ThemeMode.dark, label: Text('深色')),
-                ],
-                selected: {s.themeMode},
-                onSelectionChanged: (sel) {
-                  final m = sel.first;
-                  ref.read(settingsProvider.notifier).setThemeMode(m);
-                  final label = switch (m) {
-                    ThemeMode.light => '浅色',
-                    ThemeMode.dark => '深色',
-                    _ => '跟随系统',
-                  };
-                  showInkToast(context, '外观已改为 $label');
-                },
-              ),
-            ],
-          ),
-        ),
+        _themeCard(context, ref, s),
         const SizedBox(height: InkSpacing.m),
-        InkCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Text('字体大小', style: context.tsBodyStrong),
-                  const Spacer(),
-                  Text(
-                    '${(_dragFont ?? s.fontSizeScale).toStringAsFixed(2)}×',
-                    style: context.tsBodyStrong.copyWith(color: cs.primary),
-                  ),
-                ],
-              ),
-              const SizedBox(height: InkSpacing.s),
-              Slider(
-                value: (_dragFont ?? s.fontSizeScale).clamp(0.8, 1.4),
-                min: 0.8,
-                max: 1.4,
-                divisions: 12,
-                label: '${(_dragFont ?? s.fontSizeScale).toStringAsFixed(2)}×',
-                onChanged: (v) => setState(() => _dragFont = v),
-                onChangeEnd: (v) {
-                  _dragFont = null;
-                  final n = ref.read(settingsProvider.notifier);
-                  n.setFontSize(v);
-                  if (mounted) {
-                    showInkToast(
-                        context, '字体大小已设为 ${v.toStringAsFixed(2)}×');
-                  }
-                },
-              ),
-              Row(
-                children: [
-                  Expanded(child: Text('小', style: context.tsCaption)),
-                  Expanded(
-                    child: Text('标准',
-                        textAlign: TextAlign.center,
-                        style: context.tsCaption),
-                  ),
-                  Expanded(
-                    child: Text('大',
-                        textAlign: TextAlign.end, style: context.tsCaption),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
+        _fontCard(context, ref, s),
         const SizedBox(height: InkSpacing.m),
-        InkCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('小组件外观', style: context.tsBodyStrong),
-              const SizedBox(height: InkSpacing.m),
-              SegmentedButton<int>(
-                showSelectedIcon: false,
-                expandedInsets: EdgeInsets.zero,
-                style: SegmentedButton.styleFrom(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
-                  textStyle: const TextStyle(
-                    fontSize: 13,
-                    height: 1.2,
-                    fontWeight: FontWeight.w500,
-                  ),
-                  visualDensity: VisualDensity.compact,
-                ),
-                segments: const [
-                  ButtonSegment(value: 0, label: Text('跟随系统')),
-                  ButtonSegment(value: 1, label: Text('浅色玻璃')),
-                  ButtonSegment(value: 2, label: Text('深色玻璃')),
-                ],
-                selected: {s.widgetSkin},
-                onSelectionChanged: (sel) {
-                  final v = sel.first;
-                  ref.read(settingsProvider.notifier).setWidgetSkin(v);
-                  showInkToast(
-                    context,
-                    switch (v) {
-                      1 => '小组件已改为浅色玻璃',
-                      2 => '小组件已改为深色玻璃',
-                      _ => '小组件跟随系统外观',
-                    },
-                  );
-                },
-              ),
-              const SizedBox(height: InkSpacing.m),
-              Row(
-                children: [
-                  Text('不透明度', style: context.tsBody),
-                  const Spacer(),
-                  Text(
-                    '${_dragWidgetOpacity ?? s.widgetOpacity}%',
-                    style: context.tsBodyStrong.copyWith(color: cs.primary),
-                  ),
-                ],
-              ),
-              Slider(
-                value: (_dragWidgetOpacity ?? s.widgetOpacity).toDouble(),
-                min: 0,
-                max: 100,
-                divisions: 20,
-                label: '${_dragWidgetOpacity ?? s.widgetOpacity}',
-                onChanged: (v) =>
-                    setState(() => _dragWidgetOpacity = v.round()),
-                onChangeEnd: (v) {
-                  final n = v.round();
-                  _dragWidgetOpacity = null;
-                  ref.read(settingsProvider.notifier).setWidgetOpacity(n);
-                  if (mounted) {
-                    showInkToast(context, '小组件不透明度已设为 $n%');
-                  }
-                },
-              ),
-              Row(
-                children: [
-                  Expanded(child: Text('通透', style: context.tsCaption)),
-                  Expanded(
-                    child: Text(
-                      '厚实',
-                      textAlign: TextAlign.end,
-                      style: context.tsCaption,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
+        _widgetCard(context, ref, s),
         const InkSectionHeader(title: '背景'),
         _backgroundSection(context, ref, s),
         const InkSectionHeader(title: '提醒'),
@@ -265,7 +98,267 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
-  /// 账号与安全：自动登录开关（凭据本机加密保存，开启前必须确认风险）
+  /// 明暗模式：三张圆角卡片，选中项强调色描边 + 浅色底
+  Widget _themeCard(BuildContext context, WidgetRef ref, AppSettings s) {
+    return InkCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('明暗模式', style: context.tsBodyStrong),
+          const SizedBox(height: InkSpacing.m),
+          Row(
+            children: [
+              _themeOption(context, ref, s, ThemeMode.system, '跟随系统',
+                  Icons.brightness_auto_rounded),
+              const SizedBox(width: InkSpacing.s),
+              _themeOption(
+                  context, ref, s, ThemeMode.light, '浅色', Icons.light_mode_rounded),
+              const SizedBox(width: InkSpacing.s),
+              _themeOption(
+                  context, ref, s, ThemeMode.dark, '深色', Icons.dark_mode_rounded),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _themeOption(
+    BuildContext context,
+    WidgetRef ref,
+    AppSettings s,
+    ThemeMode mode,
+    String label,
+    IconData icon,
+  ) {
+    final cs = context.scheme;
+    final ink = context.ink;
+    final selected = s.themeMode == mode;
+    return Expanded(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          ref.read(settingsProvider.notifier).setThemeMode(mode);
+          final name = switch (mode) {
+            ThemeMode.light => '浅色',
+            ThemeMode.dark => '深色',
+            _ => '跟随系统',
+          };
+          showInkToast(context, '外观已改为 $name');
+        },
+        child: AnimatedContainer(
+          duration: InkMotion.fast,
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          decoration: BoxDecoration(
+            color: selected
+                ? cs.primary.withValues(alpha: 0.10)
+                : ink.groupedBackground,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: selected ? cs.primary : Colors.transparent,
+              width: 1.4,
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon,
+                  size: 20,
+                  color: selected ? cs.primary : ink.secondaryLabel),
+              const SizedBox(height: 6),
+              Text(
+                label,
+                style: InkTextStyles.label.copyWith(
+                  color: selected ? cs.primary : ink.secondaryLabel,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 字体大小：拖动过程只更新本地显示，松手生效
+  Widget _fontCard(BuildContext context, WidgetRef ref, AppSettings s) {
+    final cs = context.scheme;
+    return InkCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text('字体大小', style: context.tsBodyStrong),
+              const Spacer(),
+              Text(
+                '${(_dragFont ?? s.fontSizeScale).toStringAsFixed(2)}×',
+                style: context.tsBodyStrong.copyWith(color: cs.primary),
+              ),
+            ],
+          ),
+          const SizedBox(height: InkSpacing.s),
+          Slider(
+            value: (_dragFont ?? s.fontSizeScale).clamp(0.8, 1.4),
+            min: 0.8,
+            max: 1.4,
+            divisions: 12,
+            label: '${(_dragFont ?? s.fontSizeScale).toStringAsFixed(2)}×',
+            onChanged: (v) => setState(() => _dragFont = v),
+            onChangeEnd: (v) {
+              _dragFont = null;
+              final n = ref.read(settingsProvider.notifier);
+              n.setFontSize(v);
+              if (mounted) {
+                showInkToast(context, '字体大小已设为 ${v.toStringAsFixed(2)}×');
+              }
+            },
+          ),
+          Row(
+            children: [
+              Expanded(child: Text('小', style: context.tsCaption)),
+              Expanded(
+                child: Text('标准',
+                    textAlign: TextAlign.center, style: context.tsCaption),
+              ),
+              Expanded(
+                child: Text('大',
+                    textAlign: TextAlign.end, style: context.tsCaption),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 小组件外观：不透明度 + 桌面宠物 + 每分钟动作
+  Widget _widgetCard(BuildContext context, WidgetRef ref, AppSettings s) {
+    final cs = context.scheme;
+    return InkCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              InkSpacing.l,
+              InkSpacing.l,
+              InkSpacing.l,
+              InkSpacing.s,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('小组件外观', style: context.tsBodyStrong),
+                const SizedBox(height: InkSpacing.m),
+                Row(
+                  children: [
+                    Text('不透明度', style: context.tsBody),
+                    const Spacer(),
+                    Text(
+                      '${_dragWidgetOpacity ?? s.widgetOpacity}%',
+                      style: context.tsBodyStrong.copyWith(color: cs.primary),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: InkSpacing.xs),
+                // 通透 / 厚实与滑块同一行，减少一行空白
+                Row(
+                  children: [
+                    Text('通透', style: context.tsCaption),
+                    Expanded(
+                      child: Slider(
+                        value: (_dragWidgetOpacity ?? s.widgetOpacity)
+                            .toDouble(),
+                        min: 0,
+                        max: 100,
+                        divisions: 20,
+                        label: '${_dragWidgetOpacity ?? s.widgetOpacity}',
+                        onChanged: (v) =>
+                            setState(() => _dragWidgetOpacity = v.round()),
+                        onChangeEnd: (v) {
+                          final n = v.round();
+                          _dragWidgetOpacity = null;
+                          ref
+                              .read(settingsProvider.notifier)
+                              .setWidgetOpacity(n);
+                          if (mounted) {
+                            showInkToast(context, '小组件不透明度已设为 $n%');
+                          }
+                        },
+                      ),
+                    ),
+                    Text('厚实', style: context.tsCaption),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          InkSettingTile(
+            title: '桌面宠物',
+            subtitle: s.petEnabled
+                ? '${petNameOf(s.petType)} · 点击更换'
+                : '已关闭 · 点击选择',
+            icon: AppIcons.pets,
+            iconTone: InkTone.info,
+            onTap: () => _pickPet(context, ref, s),
+          ),
+          InkSettingTile(
+            title: '桌面宠物动画',
+            icon: AppIcons.bolt,
+            trailing: Switch(
+              value: s.petMotion,
+              onChanged: s.petEnabled
+                  ? (v) async {
+                      final notifier = ref.read(settingsProvider.notifier);
+                      if (!v) {
+                        await notifier.setPetMotion(false);
+                        return;
+                      }
+                      final ok = await showInkDialog(
+                        context,
+                        title: '开启桌面宠物动画？',
+                        message: '开启后，宠物会在桌面小组件里每 15 秒播放一次动作。'
+                            '需要知道的代价：\n\n'
+                            '· 会增加少量耗电：亮屏时每 15 秒唤醒一次应用来刷新动画；\n'
+                            '· 部分手机的省电策略会限制后台刷新，动画可能变慢或偶尔停住；\n'
+                            '· 熄屏后不再播放，电量消耗随之停止。\n\n'
+                            '介意耗电可以保持关闭，宠物仍会以静态形象显示。',
+                        confirmText: '开启',
+                        width: 300,
+                        messageAlign: TextAlign.left,
+                      );
+                      if (ok) await notifier.setPetMotion(true);
+                    }
+                  : null,
+            ),
+            showDivider: false,
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 弹窗选择宠物开关与形象，带大图预览
+  Future<void> _pickPet(
+      BuildContext context, WidgetRef ref, AppSettings s) async {
+    final picked = await showPetPickerDialog(
+      context,
+      enabled: s.petEnabled,
+      selected: s.petType,
+    );
+    if (picked == null) return;
+    await ref
+        .read(settingsProvider.notifier)
+        .setPet(enabled: picked.enabled, type: picked.type);
+    if (context.mounted) {
+      showInkToast(
+        context,
+        picked.enabled ? '桌面宠物：${petNameOf(picked.type)}' : '已关闭桌面宠物',
+      );
+    }
+  }
+
   Widget _securitySection(BuildContext context, WidgetRef ref, AppSettings s) {
     return InkCard(
       padding: EdgeInsets.zero,

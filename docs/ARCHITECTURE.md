@@ -33,8 +33,7 @@ lib/
 |---|---|
 | `MainActivity.kt` | 设备认证（Keystore EC P-256）、通知通道、权限、WebView 代理、小部件刷新通道 |
 | `ScheduleWidgetBase.kt` | 小部件共用渲染：尺寸/字号/行数/考试区块 |
-| `TodayWidgetProvider.kt` | 「课表 + 考试」组件（默认 4×3） |
-| `ScheduleOnlyWidgetProvider.kt` | 「今日课表」仅课表组件（默认 4×2） |
+| `TodayWidgetProvider.kt` | 「课表 + 考试」组件（4×2） |
 | `NotificationHelper.kt` / `NotifyReceiver.kt` / `BootReceiver.kt` | 闹钟提醒、开机恢复 |
 
 MethodChannel：`cn.gdou.xiuhong/auth`（设备密钥）、`cn.gdou.xiuhong/proxy`（WebView 代理）、`cn.gdou.xiuhong/widget`（刷新小部件）。
@@ -126,8 +125,8 @@ App                         云端 /device/register        Keystore
 
 | 组件 | Provider | 默认尺寸 | 内容 |
 |---|---|---|---|
-| 今日课表 | `ScheduleOnlyWidgetProvider` | 4×2（250×110dp） | 今日课程 |
-| 课表 + 考试 | `TodayWidgetProvider` | 4×3（250×180dp） | 今日课程 + 考试倒计时 |
+| 课表 + 考试 | `TodayWidgetProvider` | 4×2（250×110dp） | 今日课程 + 分隔线 + 考试倒计时 |
+| 课表 2×2 | `SmallWidgetProvider` | 2×2（110×110dp） | 日期、下一节课程与今日课程数 |
 
 渲染规则（`ScheduleWidgetBase`）：
 

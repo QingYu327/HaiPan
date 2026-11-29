@@ -462,13 +462,36 @@
   .guide .g-k{font-size:11px;letter-spacing:.2em;color:var(--blue)}
   .guide h3{font-family:var(--serif);font-weight:400;font-size:27px;
     letter-spacing:.04em;margin:10px 0 8px}
-  .guide p{margin:0;font-size:13.5px;color:var(--ink-3);max-width:24em}
+  .guide p{margin:0;font-size:13.5px;color:var(--ink-3);max-width:24em;padding-right:46px}
   .guide .arrow{position:absolute;right:24px;bottom:24px;width:34px;height:34px;
     display:grid;place-items:center;border-radius:999px;border:1px solid var(--line);
     color:var(--ink-2);transition:transform .45s var(--ease),background .3s,color .3s,border-color .3s}
   .guide:hover .arrow{transform:translate(2px,-2px);background:var(--deep);
     color:#fff;border-color:var(--deep)}
   .guide .arrow svg{width:15px;height:15px}
+
+  /* ── 桌面宠物 ── */
+  .pet-stage{display:grid;grid-template-columns:1.05fr .95fr;gap:26px;align-items:center;margin-top:34px}
+  .pet-shot{margin:0}
+  .pet-shot img{display:block;width:100%;height:auto;border-radius:18px}
+  .pet-shot figcaption{margin-top:12px;font-size:12.5px;color:var(--ink-3);letter-spacing:.02em}
+  .pet-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .pet-card{display:flex;flex-direction:column;align-items:center;gap:6px;padding:22px 14px 18px;
+    border-radius:22px;background:var(--card);border:1px solid var(--line);box-shadow:var(--shadow);
+    transition:transform .5s var(--ease)}
+  .pet-card:hover{transform:translateY(-4px)}
+  .pet-card img{width:76px;height:76px;object-fit:contain;image-rendering:pixelated}
+  .pet-card h3{margin:0;font-family:var(--serif);font-weight:400;font-size:19px;letter-spacing:.06em}
+  .pet-card p{margin:0;font-size:12px;color:var(--ink-3);letter-spacing:.04em}
+  @media (max-width:900px){
+    .pet-stage{grid-template-columns:1fr;gap:22px}
+  }
+  @media (max-width:700px){
+    .pet-grid{gap:12px}
+    .pet-card{padding:18px 10px 14px;border-radius:18px}
+    .pet-card img{width:60px;height:60px}
+    .pet-card h3{font-size:17px}
+  }
 
   /* ── 离场与主题切换 ── */
   body.leaving{opacity:0;transform:translateY(-6px);
@@ -651,6 +674,9 @@
     h2{font-size:clamp(28px,8vw,36px)}
     .art{padding:24px;border-radius:24px}
     .guide{padding:26px 22px}
+    /* 手机端箭头固定在右下角，给正文留出右侧空间，避免压字 */
+    .guide p{padding-right:52px}
+    .guide .arrow{right:18px;bottom:18px;width:32px;height:32px}
     .powered{font-size:11.5px}
   }
 </style>
@@ -904,7 +930,7 @@
         </div>
         <div class="mini reveal d1">
           <h3>桌面与提醒</h3>
-          <p>两种桌面组件，起止时间、下课倒计时与半透明玻璃底；已结束课程自动移除，课程时间可自定义。</p>
+          <p>两种桌面组件：4×2 宽版左侧日期栏 + 单列课程，最多 3 门、下课后自动前移，底部用分隔线隔开考试倒计时；2×2 紧凑版突出日期与下一节课。深浅色跟随系统，像素宠物在空白区活动、动作逐帧播放成小动图，可在弹窗里选择关闭 / 随机 / 具体形象；课程时间可自定义。</p>
           <div class="art">
             <div class="panel">
               <div class="ttl"><b>今日</b><span>周三</span></div>
@@ -930,6 +956,40 @@
           <span>校内自动直连；校外需联系管理员开通公网通道，速度略慢。</span>
         </div>
         <div class="tags"><i>自动探测</i><i>端到端加密</i><i>学号脱敏</i></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="pets">
+    <div class="wrap">
+      <div class="txt reveal">
+        <span class="kicker">桌面宠物</span>
+        <h2>课表旁边，<br>住着一只小家伙。</h2>
+        <p class="lead">4×2 小组件里可以养一只会动的像素宠物。每 15 秒播一次动作，四种形象任选，动作按固定顺序轮播。</p>
+      </div>
+      <div class="pet-stage">
+        <figure class="pet-shot reveal">
+          <img src="assets/widget-pet.png" alt="带宠物动画的海畔桌面小组件实拍" loading="lazy" width="1072" height="732">
+          <figcaption>4×2 小组件实拍 · 宠物固定在日期栏底部，不挡日期与课程</figcaption>
+        </figure>
+        <div class="pet-grid reveal d1">
+          <article class="pet-card">
+            <img src="assets/pets/gull.png" alt="海鸥" loading="lazy">
+            <h3>海鸥</h3><p>理羽 / 扇翅</p>
+          </article>
+          <article class="pet-card">
+            <img src="assets/pets/cat.png" alt="橘猫" loading="lazy">
+            <h3>橘猫</h3><p>走动 / 打盹</p>
+          </article>
+          <article class="pet-card">
+            <img src="assets/pets/whale.png" alt="鲸鱼" loading="lazy">
+            <h3>鲸鱼</h3><p>潜游 / 喷水</p>
+          </article>
+          <article class="pet-card">
+            <img src="assets/pets/crab.png" alt="寄居蟹" loading="lazy">
+            <h3>寄居蟹</h3><p>横走 / 探头 / 缩壳</p>
+          </article>
+        </div>
       </div>
     </div>
   </section>

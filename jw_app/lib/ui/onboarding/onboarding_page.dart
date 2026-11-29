@@ -79,7 +79,7 @@ class OnboardingPage extends ConsumerWidget {
                               item(
                                 AppIcons.widget,
                                 '桌面小组件',
-                                '仅课表 / 课表 + 考试两种组件，随桌面大小自适应',
+                                '4×2 课表 + 考试与 2×2 紧凑版，随桌面大小自适应',
                                 false,
                               ),
                               item(
