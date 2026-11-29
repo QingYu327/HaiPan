@@ -305,11 +305,6 @@
   .mini h3{font-family:var(--sans);font-weight:600;font-size:18px;margin:0 0 6px}
   .mini p{margin:0;font-size:13.5px;color:var(--ink-3);min-height:42px}
   .mini .art{margin-top:18px;padding:18px;border-radius:18px;box-shadow:none;background:var(--panel)}
-  .mini-points{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:9px}
-  .mini-points li{position:relative;padding-left:13px;font-size:12.5px;line-height:1.65;color:var(--ink-3)}
-  .mini-points li::before{content:"";position:absolute;left:0;top:.66em;width:4px;height:4px;
-    border-radius:50%;background:var(--blue);opacity:.55}
-  .mini-points b{color:var(--ink);font-weight:600;margin-right:6px}
 
   .net{display:flex;flex-wrap:wrap;align-items:center;gap:18px;justify-content:space-between;
     border-radius:22px;padding:22px 26px;margin-top:32px;
@@ -936,43 +931,24 @@
     </div>
   </section>
 
-  <section>
-    <div class="wrap">
+  <section id="rooms">
+    <div class="wrap split">
       <div class="txt reveal">
         <span class="kicker">空教室</span>
         <h2>找空教室，<br>先查再去。</h2>
-        <p class="lead">按校区、楼号、周次与节次组合筛选，常用教室收藏后置顶。</p>
+        <p class="lead">按校区、楼号、周次与节次组合筛选；可用教室排在前面，常用教室收藏后置顶。</p>
+        <ul class="points">
+          <li><span class="dot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 6 9 17l-5-5"/></svg></span><div><b>多条件筛选</b><span>校区、楼号、教室类别、周次与节次</span></div></li>
+          <li><span class="dot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 6 9 17l-5-5"/></svg></span><div><b>结果区分</b><span>可用与占用分开排序，可用优先</span></div></li>
+          <li><span class="dot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 6 9 17l-5-5"/></svg></span><div><b>收藏置顶</b><span>常用教室固定排在最前</span></div></li>
+        </ul>
       </div>
-      <div class="duo">
-        <div class="mini reveal">
-          <h3>空教室</h3>
-          <p>多条件组合查询，收藏的教室排在前面。</p>
-          <div class="art">
-            <div class="panel">
-              <div class="ttl"><b>空教室</b><span>周三 5-6 节</span></div>
-              <div class="row"><div class="l"><i></i><u></u></div><div class="n" style="font-size:9px">可用</div></div>
-              <div class="row"><div class="l"><i></i><u></u></div><div class="n" style="font-size:9px">可用</div></div>
-              <div class="row"><div class="l"><i></i><u></u></div><div class="n" style="font-size:9px;color:var(--ink-3)">占用</div></div>
-            </div>
-          </div>
-        </div>
-        <div class="mini reveal d1">
-          <h3>桌面与提醒</h3>
-          <p>提供 4×2 与 2×2 两种桌面组件，只展示当天课程。</p>
-          <ul class="mini-points">
-            <li><b>宽版</b>日期栏加单列课程，最多三节，底部为考试倒计时。</li>
-            <li><b>紧凑版</b>突出日期与下一节课，附下课倒计时。</li>
-            <li><b>宠物</b>像素形象在空白区活动，动作按固定顺序轮播。</li>
-            <li><b>显示</b>深浅色跟随系统，不透明度可调。</li>
-          </ul>
-          <div class="art">
-            <div class="panel">
-              <div class="ttl"><b>今日</b><span>周三</span></div>
-              <div class="row"><div class="l"><i></i><u></u></div><div class="n" style="font-size:9px;color:var(--ink-3)">10:15</div></div>
-              <div class="row"><div class="l"><i></i><u></u></div><div class="n" style="font-size:9px;color:var(--ink-3)">14:30</div></div>
-              <div class="row"><div class="l"><i></i><u></u></div><div class="n" style="font-size:9px;color:var(--ink-3)">19:30</div></div>
-            </div>
-          </div>
+      <div class="art reveal d1">
+        <div class="panel">
+          <div class="ttl"><b>空教室</b><span>周三 5-6 节</span></div>
+          <div class="row"><div class="l"><i></i><u></u></div><div class="n" style="font-size:9px">可用</div></div>
+          <div class="row"><div class="l"><i></i><u></u></div><div class="n" style="font-size:9px">可用</div></div>
+          <div class="row"><div class="l"><i></i><u></u></div><div class="n" style="font-size:9px;color:var(--ink-3)">占用</div></div>
         </div>
       </div>
     </div>
@@ -983,6 +959,7 @@
       <div class="txt reveal">
         <span class="kicker">网络</span>
         <h2>校内直连，校外走通道</h2>
+        <p class="lead">校园网内自动直连教务；校外且已开通公网通道时自动切换加密中转，无需手动设置。</p>
       </div>
       <div class="net reveal">
         <div class="t">
@@ -997,9 +974,9 @@
   <section id="pets">
     <div class="wrap">
       <div class="txt reveal">
-        <span class="kicker">桌面宠物</span>
-        <h2>课表旁边，<br>住着一只小家伙。</h2>
-        <p class="lead">4×2 小组件里可以养一只会动的像素宠物。每 15 秒播一次动作，四种形象任选，动作按固定顺序轮播。</p>
+        <span class="kicker">桌面组件</span>
+        <h2>桌面上的课表，<br>一眼就够了。</h2>
+        <p class="lead">两种规格，只展示当天课程：4×2 宽版含课程与考试倒计时，2×2 紧凑版突出日期与下一节课。日期栏下方可选一只像素宠物，动作每 15 秒轮播一次。</p>
       </div>
       <div class="pet-stage">
         <div class="art pet-shot reveal">
