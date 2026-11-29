@@ -258,7 +258,7 @@ async function handle(req, res) {
   pruneAuth();
   const now = Date.now();
 
-  // ---- 引导：登记设备公钥（只接受 APP 白名单内学号）----
+  // ---- 引导：登记设备公钥（合法学号即可，用于使用统计）----
   if (url.pathname === '/device/register') {
     if (req.method !== 'POST') {
       return send(res, 405, { error: 'method_not_allowed' });
@@ -269,7 +269,8 @@ async function handle(req, res) {
     if (!/^\d{6,20}$/.test(xh) || publicKey.length < 60) {
       return send(res, 400, { error: 'bad_request' });
     }
-    if (!appAllowed(xh)) return send(res, 403, { error: 'not_allowed' });
+    // 这里不再查准入白名单：校园网用户登录后也要能被统计到。
+    // 公网隧道在 enterUserTunnel 里按 allow_app 单独拦，风控走 /gates 与 /permission。
     const known = state.devices[xh];
     if (known && known.publicKey !== publicKey) {
       // 换绑策略由管理员在 APP「用户统计」页开关控制（默认允许，保持一键换机体验）。
@@ -698,6 +699,13 @@ function enterSocket(socket) {
 
 /** 同学号并发隧道上限：认证后按身份限制，不受 NAT 共享 IP 影响。 */
 function enterUserTunnel(xh, socket) {
+  // 设备登记已对所有合法学号放开，公网隧道必须在这里按 allow_app 白名单拦住，
+  // 否则未开通通道的人也能借令牌走隧道。
+  if (!appAllowed(xh)) {
+    socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+    socket.destroy();
+    return false;
+  }
   const n = userTunnels.get(xh) || 0;
   if (n >= MAX_TUNNEL_PER_XH) {
     socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
