@@ -305,6 +305,11 @@
   .mini h3{font-family:var(--sans);font-weight:600;font-size:18px;margin:0 0 6px}
   .mini p{margin:0;font-size:13.5px;color:var(--ink-3);min-height:42px}
   .mini .art{margin-top:18px;padding:18px;border-radius:18px;box-shadow:none;background:var(--panel)}
+  .mini-points{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:9px}
+  .mini-points li{position:relative;padding-left:13px;font-size:12.5px;line-height:1.65;color:var(--ink-3)}
+  .mini-points li::before{content:"";position:absolute;left:0;top:.66em;width:4px;height:4px;
+    border-radius:50%;background:var(--blue);opacity:.55}
+  .mini-points b{color:var(--ink);font-weight:600;margin-right:6px}
 
   .net{display:flex;flex-wrap:wrap;align-items:center;gap:18px;justify-content:space-between;
     border-radius:22px;padding:22px 26px;margin-top:32px;
@@ -953,7 +958,13 @@
         </div>
         <div class="mini reveal d1">
           <h3>桌面与提醒</h3>
-          <p>两种桌面组件：4×2 宽版左侧日期栏 + 单列课程，最多 3 门、下课后自动前移，底部用分隔线隔开考试倒计时；2×2 紧凑版突出日期与下一节课。深浅色跟随系统，像素宠物在空白区活动、动作逐帧播放成小动图，可在弹窗里选择关闭 / 随机 / 具体形象；课程时间可自定义。</p>
+          <p>提供 4×2 与 2×2 两种桌面组件，只展示当天课程。</p>
+          <ul class="mini-points">
+            <li><b>宽版</b>日期栏加单列课程，最多三节，底部为考试倒计时。</li>
+            <li><b>紧凑版</b>突出日期与下一节课，附下课倒计时。</li>
+            <li><b>宠物</b>像素形象在空白区活动，动作按固定顺序轮播。</li>
+            <li><b>显示</b>深浅色跟随系统，不透明度可调。</li>
+          </ul>
           <div class="art">
             <div class="panel">
               <div class="ttl"><b>今日</b><span>周三</span></div>
@@ -1000,9 +1011,9 @@
                 <img class="pw-pet" src="assets/pets/gull.png" alt="桌面宠物海鸥" loading="lazy">
               </div>
               <div class="pw-list">
-                <div class="pw-row"><i style="background:#8fa6c4"></i><div><b>大学英语</b><span>16:30–18:05 · 广学楼 102</span></div></div>
-                <div class="pw-row"><i style="background:#9db8a6"></i><div><b>体育</b><span>19:30–21:10 · 东区体育场</span></div></div>
-                <div class="pw-row"><i style="background:#b9a6c4"></i><div><b>形势与政策</b><span>19:30–21:10 · 广学楼 401</span></div></div>
+                <div class="pw-row"><i style="background:#8fa6c4"></i><div><b>大学英语</b><span>16:30–18:05 · 教学楼 102</span></div></div>
+                <div class="pw-row"><i style="background:#9db8a6"></i><div><b>体育</b><span>19:30–21:10 · 体育场</span></div></div>
+                <div class="pw-row"><i style="background:#b9a6c4"></i><div><b>形势与政策</b><span>19:30–21:10 · 教学楼 401</span></div></div>
               </div>
             </div>
             <div class="pw-foot"><span>考试倒计时 · 高等数学</span><span>5 天后</span></div>
