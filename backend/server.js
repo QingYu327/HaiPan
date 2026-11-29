@@ -252,11 +252,64 @@ function verifySignature(xh, data, signatureB64) {
   }
 }
 
+// ---- 引导接口 IP 限流 ----
+// 设备登记已对所有合法学号放开，这里挡住刷接口：
+// 校园网大量学生共用同一个出口 IP，所以按 IP 的额度给得宽，按「IP + 学号」收紧。
+// 登记每人一生一次，额度收紧；挑战码每次登录一次，放宽。
+const RATE = {
+  'device/register': { ipMinute: 120, ipDay: 2000, keyMinute: 6, keyDay: 10 },
+  'auth/challenge': { ipMinute: 600, ipDay: 20000, keyMinute: 6, keyDay: 60 },
+};
+const rateHits = new Map();
+
+function clientIp(req) {
+  const cf = req.headers['cf-connecting-ip'];
+  if (cf) return String(cf).trim();
+  const xff = req.headers['x-forwarded-for'];
+  if (xff) return String(xff).split(',')[0].trim();
+  return (req.socket && req.socket.remoteAddress) || 'unknown';
+}
+
+function bumpRate(key, now, minuteLimit, dayLimit) {
+  let s = rateHits.get(key);
+  if (!s) {
+    s = { mAt: now, m: 0, dAt: now, d: 0 };
+    rateHits.set(key, s);
+  }
+  if (now - s.mAt >= 60000) {
+    s.mAt = now;
+    s.m = 0;
+  }
+  if (now - s.dAt >= 86400000) {
+    s.dAt = now;
+    s.d = 0;
+  }
+  s.m += 1;
+  s.d += 1;
+  return s.m > minuteLimit || s.d > dayLimit;
+}
+
+function rateLimited(kind, req, xh, now) {
+  const rule = RATE[kind];
+  if (!rule) return false;
+  const ip = clientIp(req);
+  if (bumpRate(`${kind}|${ip}`, now, rule.ipMinute, rule.ipDay)) return true;
+  return bumpRate(`${kind}|${ip}|${xh}`, now, rule.keyMinute, rule.keyDay);
+}
+
+function pruneRate(now) {
+  if (rateHits.size < 20000) return;
+  for (const [k, s] of rateHits) {
+    if (now - s.dAt > 86400000) rateHits.delete(k);
+  }
+}
+
 async function handle(req, res) {
   if (req.method === 'OPTIONS') return send(res, 204, {});
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   pruneAuth();
   const now = Date.now();
+  pruneRate(now);
 
   // ---- 引导：登记设备公钥（合法学号即可，用于使用统计）----
   if (url.pathname === '/device/register') {
@@ -268,6 +321,12 @@ async function handle(req, res) {
     const publicKey = String(body.publicKey || '').trim();
     if (!/^\d{6,20}$/.test(xh) || publicKey.length < 60) {
       return send(res, 400, { error: 'bad_request' });
+    }
+    if (rateLimited('device/register', req, xh, now)) {
+      return send(res, 429, {
+        error: 'rate_limited',
+        message: '请求过于频繁，请稍后再试',
+      });
     }
     // 这里不再查准入白名单：校园网用户登录后也要能被统计到。
     // 公网隧道在 enterUserTunnel 里按 allow_app 单独拦，风控走 /gates 与 /permission。
@@ -306,6 +365,12 @@ async function handle(req, res) {
     const body = await readBody(req);
     const xh = String(body.xh || '').trim();
     if (!/^\d{6,20}$/.test(xh)) return send(res, 400, { error: 'bad_request' });
+    if (rateLimited('auth/challenge', req, xh, now)) {
+      return send(res, 429, {
+        error: 'rate_limited',
+        message: '请求过于频繁，请稍后再试',
+      });
+    }
     if (!state.devices[xh]) return send(res, 403, { error: 'not_registered' });
     const challenge = crypto.randomBytes(24).toString('hex');
     challenges.set(challenge, { xh, expires: now + CHALLENGE_TTL });
