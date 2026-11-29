@@ -473,8 +473,25 @@
   /* ── 桌面宠物 ── */
   .pet-stage{display:grid;grid-template-columns:1.05fr .95fr;gap:26px;align-items:center;margin-top:34px}
   .pet-shot{margin:0}
-  .pet-shot img{display:block;width:100%;height:auto;border-radius:18px}
-  .pet-shot figcaption{margin-top:12px;font-size:12.5px;color:var(--ink-3);letter-spacing:.02em}
+  .pet-shot .panel{max-width:420px;padding:18px;border-radius:20px}
+  .pet-shot .art{padding:26px}
+  .pw-top{display:flex;gap:16px}
+  .pw-date{flex:none;width:86px}
+  .pw-date b{display:block;font-family:var(--serif);font-weight:400;font-size:40px;
+    line-height:1;letter-spacing:.02em}
+  .pw-date span{display:inline-block;margin-top:8px;padding:2px 7px;border-radius:7px;
+    font-size:9.5px;font-weight:600;background:rgba(53,103,143,.12);color:var(--ink)}
+  .pw-pet{display:block;width:54px;height:54px;margin-top:12px;object-fit:contain;
+    image-rendering:pixelated}
+  .pw-list{flex:1;display:grid;gap:11px;align-content:start;padding-top:2px;min-width:0}
+  .pw-row{display:flex;gap:8px}
+  .pw-row i{width:3px;height:26px;border-radius:2px;flex:none;margin-top:1px}
+  .pw-row b{display:block;font-size:12.5px;font-weight:600;letter-spacing:.02em;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pw-row span{display:block;font-size:10px;color:var(--ink-3);margin-top:2px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pw-foot{display:flex;justify-content:space-between;gap:10px;margin-top:14px;padding-top:8px;
+    border-top:1px solid var(--line);font-size:9.5px;color:var(--ink-3)}
   .pet-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
   .pet-card{display:flex;flex-direction:column;align-items:center;gap:6px;padding:22px 14px 18px;
     border-radius:22px;background:var(--card);border:1px solid var(--line);box-shadow:var(--shadow);
@@ -491,6 +508,12 @@
     .pet-card{padding:18px 10px 14px;border-radius:18px}
     .pet-card img{width:60px;height:60px}
     .pet-card h3{font-size:17px}
+    .pet-shot .art{padding:16px}
+    .pw-date{width:72px}
+    .pw-date b{font-size:32px}
+    .pw-pet{width:44px;height:44px;margin-top:8px}
+    .pw-row b{font-size:11.5px}
+    .pw-row span{font-size:9px}
   }
 
   /* ── 离场与主题切换 ── */
@@ -501,10 +524,10 @@
   ::view-transition-new(root){z-index:2}
 
   /* ── 移动端菜单 ── */
-  .menu-btn{display:none;width:42px;height:42px;place-items:center;border:1px solid var(--line);
-    border-radius:999px;background:var(--card);color:var(--ink-2);cursor:pointer;padding:0;
-    transition:color .3s,border-color .3s,transform .4s var(--ease)}
-  .menu-btn:hover{color:var(--deep);border-color:var(--blue)}
+  .menu-btn{display:none;width:42px;height:42px;place-items:center;border:0;
+    border-radius:0;background:none;color:var(--ink-2);cursor:pointer;padding:0;
+    transition:color .3s,transform .4s var(--ease)}
+  .menu-btn:hover{color:var(--deep);transform:translateY(-1px)}
   .menu-btn svg{width:19px;height:19px}
   .menu-btn .close{display:none}
   .menu-btn[aria-expanded="true"] .open{display:none}
@@ -968,10 +991,23 @@
         <p class="lead">4×2 小组件里可以养一只会动的像素宠物。每 15 秒播一次动作，四种形象任选，动作按固定顺序轮播。</p>
       </div>
       <div class="pet-stage">
-        <figure class="pet-shot reveal">
-          <img src="assets/widget-pet.png" alt="带宠物动画的海畔桌面小组件实拍" loading="lazy" width="1072" height="732">
-          <figcaption>4×2 小组件实拍 · 宠物固定在日期栏底部，不挡日期与课程</figcaption>
-        </figure>
+        <div class="art pet-shot reveal">
+          <div class="panel pw">
+            <div class="pw-top">
+              <div class="pw-date">
+                <b>29</b>
+                <span>周日 · 第13周</span>
+                <img class="pw-pet" src="assets/pets/gull.png" alt="桌面宠物海鸥" loading="lazy">
+              </div>
+              <div class="pw-list">
+                <div class="pw-row"><i style="background:#8fa6c4"></i><div><b>大学英语</b><span>16:30–18:05 · 广学楼 102</span></div></div>
+                <div class="pw-row"><i style="background:#9db8a6"></i><div><b>体育</b><span>19:30–21:10 · 东区体育场</span></div></div>
+                <div class="pw-row"><i style="background:#b9a6c4"></i><div><b>形势与政策</b><span>19:30–21:10 · 广学楼 401</span></div></div>
+              </div>
+            </div>
+            <div class="pw-foot"><span>考试倒计时 · 高等数学</span><span>5 天后</span></div>
+          </div>
+        </div>
         <div class="pet-grid reveal d1">
           <article class="pet-card">
             <img src="assets/pets/gull.png" alt="海鸥" loading="lazy">
