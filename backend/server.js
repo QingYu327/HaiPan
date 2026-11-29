@@ -81,6 +81,87 @@ const CHALLENGE_TTL = 2 * 60 * 1000; // 挑战码 2 分钟且一次性
 const FEATURES = ['select', 'update', 'app'];
 const DATA_FILE = path.join(DATA_DIR, 'haipan.json');
 
+// ---- 日志：输出到容器 stdout，同时按天落盘到 data/logs ----
+// 学号按要求不脱敏，方便定位用户；日志文件只留在 NAS 本地，超过保留天数自动删除。
+const LOG_DIR = path.join(DATA_DIR, 'logs');
+const LOG_KEEP_DAYS = Number(process.env.LOG_KEEP_DAYS || 14);
+try {
+  fs.mkdirSync(LOG_DIR, { recursive: true });
+} catch (_) {}
+
+let logDay = '';
+
+function dayKey(d) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+function stamp(d) {
+  const p = (n, w = 2) => String(n).padStart(w, '0');
+  const off = -d.getTimezoneOffset() / 60;
+  const sign = off >= 0 ? '+' : '-';
+  return (
+    `${dayKey(d)}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}` +
+    `.${p(d.getMilliseconds(), 3)}${sign}${p(Math.abs(off))}:00`
+  );
+}
+
+function pruneLogs() {
+  try {
+    const now = Date.now();
+    for (const f of fs.readdirSync(LOG_DIR)) {
+      const m = /^haipan-(\d{4}-\d{2}-\d{2})\.log$/.exec(f);
+      if (!m) continue;
+      const t = new Date(`${m[1]}T00:00:00`).getTime();
+      if (now - t > LOG_KEEP_DAYS * 86400000) {
+        fs.unlinkSync(path.join(LOG_DIR, f));
+      }
+    }
+  } catch (_) {}
+}
+
+function logLine(level, msg) {
+  const now = new Date();
+  const line = `${stamp(now)} ${level} ${msg}\n`;
+  process.stdout.write(line);
+  try {
+    const day = dayKey(now);
+    if (day !== logDay) {
+      logDay = day;
+      pruneLogs();
+    }
+    fs.appendFileSync(path.join(LOG_DIR, `haipan-${day}.log`), line, 'utf8');
+  } catch (_) {}
+}
+
+// 每个 HTTP 请求都记一行：方法、路径、状态码、耗时、来源通道、IP、学号
+// src=tunnel 表示经公网隧道（Cloudflare / 反向代理）进来，src=direct 为直连
+function attachReqLog(req, res) {
+  const t0 = Date.now();
+  const ip = clientIp(req);
+  const tunneled = Boolean(
+    req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for']
+  );
+  const src = tunneled ? 'tunnel' : 'direct';
+  const ua = String(req.headers['user-agent'] || '').slice(0, 120);
+  req.__xh = '';
+  const end = res.end.bind(res);
+  res.end = (chunk, enc, cb) => {
+    if (!res.__logged) {
+      res.__logged = true;
+      const url = String(req.url || '');
+      // 查询参数里的学号也要记：401/405 提前返回时业务代码尚未解析出学号
+      const xh = req.__xh || new URL(url, 'http://x').searchParams.get('xh') || '-';
+      logLine(
+        'DEBUG',
+        `REQ ${req.method} ${url} -> ${res.statusCode} ${Date.now() - t0}ms` +
+          ` src=${src} ip=${ip} xh=${xh} ua=${JSON.stringify(ua)}`
+      );
+    }
+    return end(chunk, enc, cb);
+  };
+}
+
 let state = { users: [], cfg: {}, devices: {}, notes: {}, settings: {} };
 let writeChain = Promise.resolve();
 
@@ -116,15 +197,8 @@ function save() {
     const tmp = `${DATA_FILE}.tmp`;
     await fsp.writeFile(tmp, JSON.stringify(state), 'utf8');
     await fsp.rename(tmp, DATA_FILE);
-  }).catch((e) => console.error('持久化失败', e));
+  }).catch((e) => logLine('ERROR', `persist failed ${e && e.stack ? e.stack : e}`));
   return writeChain;
-}
-
-/** 学号脱敏：保留前 2 后 2，中间用 *；用于日志与对外返回 */
-function maskId(xh) {
-  const s = String(xh || '').trim();
-  if (s.length <= 4) return s;
-  return `${s.slice(0, 2)}${'*'.repeat(s.length - 4)}${s.slice(-2)}`;
 }
 
 function listOf(key) {
@@ -296,7 +370,7 @@ function rateLimited(kind, req, xh, now) {
   const blocked =
     bumpRate(`${kind}|${ip}`, now, rule.ipMinute, rule.ipDay) ||
     bumpRate(`${kind}|${ip}|${xh}`, now, rule.keyMinute, rule.keyDay);
-  if (blocked) console.log('rate limited', kind, maskId(xh));
+  if (blocked) logLine('WARN', `rate limited kind=${kind} xh=${xh}`);
   return blocked;
 }
 
@@ -308,6 +382,7 @@ function pruneRate(now) {
 }
 
 async function handle(req, res) {
+  attachReqLog(req, res);
   if (req.method === 'OPTIONS') return send(res, 204, {});
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   pruneAuth();
@@ -322,6 +397,7 @@ async function handle(req, res) {
     const body = await readBody(req);
     const xh = String(body.xh || '').trim();
     const publicKey = String(body.publicKey || '').trim();
+    req.__xh = xh;
     if (!/^\d{6,20}$/.test(xh) || publicKey.length < 60) {
       return send(res, 400, { error: 'bad_request' });
     }
@@ -338,13 +414,13 @@ async function handle(req, res) {
       // 换绑策略由管理员在 APP「用户统计」页开关控制（默认允许，保持一键换机体验）。
       // 关闭后公钥只能登记一次，防止知道学号的人覆盖绑定、踢掉原会话并冒用隧道。
       if (state.settings.allowRebind === false) {
-        console.log('device rebind blocked', maskId(xh));
+        logLine('WARN', `device rebind blocked xh=${xh}`);
         return send(res, 409, {
           error: 'device_mismatch',
           message: '该学号已绑定其他设备，请联系管理员重置',
         });
       }
-      console.log('device rebind', maskId(xh));
+      logLine('INFO', `device rebind xh=${xh}`);
       for (const [token, s] of sessions) {
         if (s.xh === xh) sessions.delete(token);
       }
@@ -353,7 +429,7 @@ async function handle(req, res) {
       state.devices[xh] = { publicKey, createdAt: now };
       await save();
       // 新设备登记留痕（学号脱敏），方便排查「登录不上」
-      console.log('device new', maskId(xh));
+      logLine('INFO', `device new xh=${xh}`);
     } else if (known.publicKey !== publicKey) {
       known.publicKey = publicKey;
       known.updatedAt = now;
@@ -369,6 +445,7 @@ async function handle(req, res) {
     }
     const body = await readBody(req);
     const xh = String(body.xh || '').trim();
+    req.__xh = xh;
     if (!/^\d{6,20}$/.test(xh)) return send(res, 400, { error: 'bad_request' });
     if (rateLimited('auth/challenge', req, xh, now)) {
       return send(res, 429, {
@@ -393,16 +470,17 @@ async function handle(req, res) {
     const body = await readBody(req);
     const xh = String(body.xh || '').trim();
     const challenge = String(body.challenge || '').trim();
+    req.__xh = xh;
     const signature = String(body.signature || '').trim();
     const record = challenges.get(challenge);
     if (!record || record.xh !== xh || record.expires <= now) {
       challenges.delete(challenge);
-      console.log('auth verify expired', maskId(xh));
+      logLine('WARN', `auth verify expired xh=${xh}`);
       return send(res, 401, { error: 'challenge_expired' });
     }
     challenges.delete(challenge); // 一次性，防重放
     if (!verifySignature(xh, challenge, signature)) {
-      console.log('auth verify bad signature', maskId(xh));
+      logLine('WARN', `auth verify bad signature xh=${xh}`);
       return send(res, 401, { error: 'bad_signature' });
     }
     const token = crypto.randomBytes(24).toString('hex');
@@ -467,19 +545,20 @@ async function handle(req, res) {
         ? wanted
         : list[0].url;
     await save();
-    console.log('tunnel endpoints updated by', maskId(session.xh));
+    logLine('INFO', `tunnel endpoints updated by xh=${session.xh}`);
     return send(res, 200, { ok: true, endpoints: tunnelEndpoints() });
   }
 
   // ---- /gates ----
   if (url.pathname === '/gates') {
     const xh = (url.searchParams.get('xh') || session.xh).trim();
+    req.__xh = xh;
     if (xh !== session.xh && !isAdmin) {
       return send(res, 403, { error: 'forbidden' });
     }
     const appOk = appAllowed(xh);
     // 准入拒绝留痕：只看学号是否在 allow_app，方便排查「登录不上」
-    if (!appOk) console.log('gate deny app', maskId(xh));
+    if (!appOk) logLine('WARN', `gate deny app xh=${xh}`);
     return send(res, 200, {
       select: !listOf('block_select').includes(xh),
       updateBlock: listOf('block_update').includes(xh),
@@ -490,6 +569,7 @@ async function handle(req, res) {
   // ---- /permission ----
   if (url.pathname === '/permission') {
     const xh = (url.searchParams.get('xh') || session.xh).trim();
+    req.__xh = xh;
     if (xh !== session.xh && !isAdmin) {
       return send(res, 403, { error: 'forbidden' });
     }
@@ -519,6 +599,7 @@ async function handle(req, res) {
       if (!/^\d{6,20}$/.test(xh)) {
         return send(res, 200, { ok: false, error: 'bad_xh' });
       }
+      req.__xh = xh;
       const note = String(body.note || '')
         .replace(/\s+/g, ' ')
         .trim()
@@ -558,6 +639,7 @@ async function handle(req, res) {
       if (!/^\d{6,20}$/.test(xh)) {
         return send(res, 200, { ok: false, error: 'bad_xh' });
       }
+      req.__xh = xh;
       // 管理员可重置某学号的设备公钥（换机/重装后重新登记）
       if (action === 'resetDevice') {
         delete state.devices[xh];
@@ -605,7 +687,7 @@ async function handle(req, res) {
       if (typeof body.allowRebind === 'boolean') {
         state.settings.allowRebind = body.allowRebind;
         await save();
-        console.log('settings allowRebind =', body.allowRebind);
+        logLine('INFO', `settings allowRebind=${body.allowRebind}`);
       }
       return send(res, 200, {
         ok: true,
@@ -619,12 +701,14 @@ async function handle(req, res) {
   if (req.method === 'POST') {
     const body = await readBody(req);
     const xh = String((body && body.xh) || session.xh).trim();
+    req.__xh = xh;
     if (xh !== session.xh && !isAdmin) {
       return send(res, 403, { error: 'forbidden' });
     }
     if (/^\d{6,20}$/.test(xh)) {
       state.users = [...new Set([...users(), xh])];
       await save();
+      logLine('INFO', `stat report xh=${xh}`);
     }
     return send(res, 200, { ok: true });
   }
@@ -717,7 +801,7 @@ function noteFail(socket, kind) {
     st.hard = 0;
     st.soft = 0;
     st.blockedUntil = now + BLOCK_MS;
-    console.log(`guard block ${ipOf(socket)} (${kind})`);
+    logLine('WARN', `guard block ip=${ipOf(socket)} kind=${kind}`);
   }
 }
 
@@ -741,7 +825,7 @@ function guardConnection(socket) {
       st.blockedUntil = now + BLOCK_MS;
       st.soft = 0;
       st.hard = 0;
-      console.log(`guard rate ${ipOf(socket)}`);
+      logLine('WARN', `guard rate ip=${ipOf(socket)}`);
     }
     socket.destroy();
     return false;
@@ -777,12 +861,14 @@ function enterUserTunnel(xh, socket) {
   // 设备登记已对所有合法学号放开，公网隧道必须在这里按 allow_app 白名单拦住，
   // 否则未开通通道的人也能借令牌走隧道。
   if (!appAllowed(xh)) {
+    logLine('WARN', `tunnel deny app xh=${xh} ip=${ipOf(socket)}`);
     socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
     socket.destroy();
     return false;
   }
   const n = userTunnels.get(xh) || 0;
   if (n >= MAX_TUNNEL_PER_XH) {
+    logLine('WARN', `tunnel limit xh=${xh} n=${n} ip=${ipOf(socket)}`);
     socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
     socket.destroy();
     return false;
@@ -871,6 +957,7 @@ function handleTunnel(req, socket, strict) {
   }
   if (!session) {
     noteFail(socket, 'auth');
+    logLine('DEBUG', `tunnel upgrade 401 ip=${ipOf(socket)}`);
     socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
     return socket.destroy();
   }
@@ -880,6 +967,7 @@ function handleTunnel(req, socket, strict) {
   const target = `${host}:${port}`;
   if (!TUNNEL_TARGETS.has(target)) {
     noteFail(socket, 'target');
+    logLine('WARN', `tunnel deny target xh=${session.xh} ${target} ip=${ipOf(socket)}`);
     socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
     return socket.destroy();
   }
@@ -887,7 +975,7 @@ function handleTunnel(req, socket, strict) {
 
   const tcp = net.connect({ host, port });
   tcp.setNoDelay(true);
-  console.log(`tunnel open ${maskId(session.xh)} -> ${target}`);
+  logLine('INFO', `tunnel open xh=${session.xh} -> ${target}`);
   let closed = false;
   const close = () => {
     if (closed) return;
@@ -899,7 +987,7 @@ function handleTunnel(req, socket, strict) {
       wsSend(socket, 0x8, Buffer.alloc(0));
       socket.end();
     }
-    console.log(`tunnel close ${maskId(session.xh)} -> ${target}`);
+    logLine('INFO', `tunnel close xh=${session.xh} -> ${target}`);
   };
 
   tcp.on('connect', () => {});
@@ -1020,6 +1108,7 @@ function handleMux(req, socket, strict) {
   }
   if (!session) {
     noteFail(socket, 'auth');
+    logLine('DEBUG', `mux upgrade 401 ip=${ipOf(socket)}`);
     socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
     return socket.destroy();
   }
@@ -1050,8 +1139,9 @@ function handleMux(req, socket, strict) {
       wsSend(socket, 0x8, Buffer.alloc(0));
       socket.end();
     }
-    console.log(
-      `mux close ${maskId(session.xh)} (streams=${stats.opened}, rejected=${
+    logLine(
+      'INFO',
+      `mux close xh=${session.xh} (streams=${stats.opened}, rejected=${
         stats.rejected
       }, up=${(stats.up / 1048576).toFixed(2)}MB, down=${(
         stats.down / 1048576
@@ -1059,7 +1149,7 @@ function handleMux(req, socket, strict) {
     );
   };
 
-  console.log(`mux open ${maskId(session.xh)}`);
+  logLine('INFO', `mux open xh=${session.xh}`);
   socket.on('error', shutdown);
   socket.on('close', shutdown);
 
@@ -1154,7 +1244,7 @@ function attach(server, strict) {
   }
   server.on('request', (req, res) => {
     handle(req, res).catch((e) => {
-      console.error(e);
+      logLine('ERROR', `handler error ${req.method} ${req.url}: ${e && e.stack ? e.stack : e}`);
       send(res, 500, { error: 'internal_error' });
     });
   });
@@ -1165,7 +1255,7 @@ function attach(server, strict) {
       if (path === '/tunnel-mux') handleMux(req, socket, strict);
       else handleTunnel(req, socket, strict);
     } catch (e) {
-      console.error('tunnel upgrade 失败', e);
+      logLine('ERROR', `tunnel upgrade failed ${e && e.stack ? e.stack : e}`);
       socket.destroy();
     }
   });
@@ -1175,7 +1265,7 @@ load();
 const server = http.createServer();
 attach(server, false);
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`haipan api listening on :${PORT}, data=${DATA_FILE}`);
+  logLine('INFO', `haipan api listening on :${PORT}, data=${DATA_FILE}`);
 });
 
 // 国内直连：只监听 TLS，明文 HTTP 在 8443 上没有任何响应
@@ -1187,10 +1277,10 @@ try {
   const tlsServer = https.createServer(tlsOptions);
   attach(tlsServer, true);
   tlsServer.listen(TLS_PORT, '0.0.0.0', () => {
-    console.log(`haipan api TLS listening on :${TLS_PORT}`);
+    logLine('INFO', `haipan api TLS listening on :${TLS_PORT}`);
   });
 } catch (e) {
   // 证书缺失时仅损失直连通道，Cloudflare 主通道照常工作
-  console.warn(`TLS 未启用（${TLS_CERT}）：${e.message}`);
+  logLine('WARN', `TLS 未启用（${TLS_CERT}）：${e.message}`);
 }
 

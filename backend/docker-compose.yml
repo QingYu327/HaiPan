@@ -12,6 +12,9 @@ services:
       PORT: "8080"
       TLS_PORT: "8443"
       DATA_DIR: /data
+      # 日志按天落盘到 /data/logs，保留天数由此控制
+      TZ: Asia/Shanghai
+      LOG_KEEP_DAYS: "14"
       # 管理员学号；其余学号需在「APP 准入名单」中开通后才能登记设备
       ADMIN: "202411413203"
       # 客户端下发的国内直连入口（阿里云公网 IP:穿透端口）
