@@ -11,6 +11,31 @@
 > 6. 遗留问题与下一步。
 > 新批次写在最上方（最新在前）。
 
+## 2026-12-01 · Batch130：v1.0.4+4201 正式发布
+
+### 版本与产物
+- `jw_app/pubspec.yaml` → `1.0.4+4201`；`flutter build apk --release --target-platform android-arm64`：34.3MB。
+- GitHub Release `v1.0.4+4201`（id `463762613`），资产 `haipan-app-release.apk`，已标记 latest。
+- SHA-256：`83FC5FE8BBD9298F384D65D9EEA144B59A53254482214B0E544BBFF58B37F4A0`。
+- 真机 Redmi 23127PN0CC（无线调试 `192.168.6.206:32835`）覆盖安装成功。
+
+### 相对 1.0.3+4200 的用户可见变化
+- 登录页新增「连接方式」三选一（校园网直连 / 教务 WEBVPN / 公网通道），实时显示延迟，未选择不能登录；公网通道标注「仅白名单用户可用」。
+- 跨网络环境复用两条通道的会话，修复换网后误报「登录已失效」；静默续期认证根跟随当前通道，官方通道登录失败自动重试。
+- 权限分步授权；公告与更新提示串行不叠加，公告确认后不再重复弹。
+- 日志页重构（四级配色、大类筛选、右下回顶）；新增匿名故障日志上报（仅 W/E、每日 2 包、每包 ≤20 条）。
+- 绩点排名未登录改为登录提醒；登录页横幅改为隐私口径文案。
+
+### 文档与官网
+- 新增 `docs/release_notes_v1.0.4.md`；`INDEX.md` 基线改为 `1.0.4+4201`，补 release notes 索引。
+- `PROJECT.md`：§8.1 旧结论「wfw 不可作为登录通道」改为「三通道现状 + 跨网络会话复用」；§4.1 的 `_configureNetwork()` 更正为 `_applyChannel()`。
+- `README.md`、`jw_app/README.md`：隐私条目补充匿名故障日志上报。
+- 官网：首页网络区块改为「三条连接方式，自己选」；`docs.html` 重写「首次登录」「校外访问」并新增换网 FAQ；`notes.html` 更新公网通道与数据隐私口径。已推送 `haipan-website`（`ddff9ab`）。
+
+### 验证
+- `flutter analyze`：No issues found；`flutter test test/wfw_url_heal_test.dart`：12/12 通过。
+- Release 资产上传后 `/releases/latest` 返回 `v1.0.4+4201`，APK 34.3MB。
+
 ## 2026-12-01 · Batch129：跨网络环境复用两条通道的会话（修复误报「登录续期」）
 
 ### 现象
