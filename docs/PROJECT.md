@@ -368,7 +368,7 @@ Cookie：`PersistCookieJar(storage: FileStorage('<应用支持目录>/cookies'))
 - 源文件：`site/index.html`（首页）、`site/docs.html`（使用文档）、`site/notes.html`（注意事项）、`site/assets/`（共享样式、脚本、APP 图标）。
 - 部署仓库：GitHub `QingYu327/haipan-website`（`main`，Netlify 自动部署）；Gitee `heaven-does-not-move/haipan-website`（`master` 镜像）。
 - 首页顶部导航在桌面显示「功能 / 网络 / 使用文档 / 注意事项」；≤980px 收起为菜单按钮，展开后仍包含文档与注意事项入口。
-- 官网下载直链依赖 Release 资产名 `haipan-app-release.apk`；版本标签需与 App 当前 `1.0.2+4148` 保持同步。
+- 官网下载直链依赖 Release 资产名 `haipan-app-release.apk`；页面不写死版本号，下载链接跟随 latest Release。
 
 ---
 
