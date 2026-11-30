@@ -107,16 +107,7 @@ class _UsagePageState extends ConsumerState<UsagePage> {
       title: '用户统计',
       body: count.when(
         loading: () => loadingView,
-        error: (e, _) => Center(
-          child: Padding(
-            padding: const EdgeInsets.all(InkSpacing.xxl),
-            child: Text(
-              '获取失败：$e',
-              textAlign: TextAlign.center,
-              style: context.tsSecondary,
-            ),
-          ),
-        ),
+        error: (e, _) => ErrorView(error: e, onRetry: _refresh),
         data: (d) => InkRefresh(
           onRefresh: _refresh,
           successMessage: '统计数据已刷新',

@@ -6,7 +6,6 @@ import '../../providers/session_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../theme/ink_page_transition.dart';
 import '../../theme/ink_tokens.dart';
-import '../../util/app_log.dart';
 import '../login/login_page.dart';
 import '../couple/couple_page.dart';
 import '../widgets/app_icons.dart';
@@ -190,7 +189,6 @@ class ProfilePage extends ConsumerWidget {
   }
 
   void _push(BuildContext context, Widget page) {
-    AppLog.d('页面', '从「我的」打开 ${page.runtimeType}');
     Navigator.push(context, InkPageRoute(builder: (_) => page));
   }
 

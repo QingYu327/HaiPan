@@ -8,6 +8,7 @@ import '../../api/usage_api.dart';
 import '../../providers/data_providers.dart';
 import '../../theme/ink_tokens.dart';
 import '../../util/app_log.dart';
+import '../../util/error_text.dart';
 import '../../util/update_downloader.dart';
 import '../widgets/app_icons.dart';
 import '../widgets/ink_notice.dart';
@@ -74,7 +75,7 @@ class _UpdatePageState extends ConsumerState<UpdatePage> {
       AppLog.e('更新', '检查更新失败：$e');
       setState(() {
         _done = true;
-        _error = '$e';
+        _error = friendlyErrorText(e, action: '检查更新');
       });
     }
   }

@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../models/models.dart';
 import '../../providers/data_providers.dart';
+import '../../providers/session_provider.dart';
 import '../../theme/ink_tokens.dart';
 import '../../util/app_log.dart';
 import '../widgets/common.dart';
@@ -153,7 +154,9 @@ class _GeCreditPageState extends ConsumerState<GeCreditPage> {
         error: (e, _) => InkRefresh(
           fill: true,
           onRefresh: refresh,
-          child: ErrorView(error: e, onRetry: refresh),
+          child: ref.read(sessionProvider).browsing
+              ? const GuestEmptyView()
+              : ErrorView(error: e, onRetry: refresh),
         ),
         data: (d) {
           final courses = <AcademicCourse>[

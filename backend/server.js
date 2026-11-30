@@ -10,6 +10,7 @@
  * 业务接口：
  * - POST /             上报登录学号（去重）
  * - GET  /             返回 {"count":N,"ids":[...]}（仅管理员）
+ * - GET  /notice       公告读取（登录用户）；POST {text} 下发/清空（仅管理员）
  * - GET  /gates?xh=    返回 {select, updateBlock, app}
  * - GET  /permission?xh=&feature=  单功能授权查询
  * - GET  /perm?feature=&type=  名单查询（仅管理员）
@@ -669,6 +670,32 @@ async function handle(req, res) {
     }
 
     return send(res, 200, { ok: false, error: 'method_not_allowed' });
+  }
+
+  // ---- /notice：公告（登录用户可读，仅管理员可下发）----
+  if (url.pathname === '/notice') {
+    if (req.method === 'GET') {
+      const n = state.settings.notice;
+      const notice =
+        n && typeof n.text === 'string' && n.text.trim()
+          ? { text: n.text.trim().slice(0, 500), at: Number(n.at) || 0 }
+          : null;
+      return send(res, 200, { ok: true, notice });
+    }
+    if (!isAdmin) return send(res, 403, { ok: false, error: 'unauthorized' });
+    const body = await readBody(req);
+    const text = String(body.text || '')
+      .replace(/\r\n/g, '\n')
+      .trim()
+      .slice(0, 500);
+    if (text) state.settings.notice = { text, at: Date.now() };
+    else delete state.settings.notice;
+    await save();
+    logLine('INFO', `notice updated by xh=${session.xh} len=${text.length}`);
+    return send(res, 200, {
+      ok: true,
+      notice: text ? state.settings.notice : null,
+    });
   }
 
   // ---- /settings（仅管理员）：运行开关，改完立即持久化 ----

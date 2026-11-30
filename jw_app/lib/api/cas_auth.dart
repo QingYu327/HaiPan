@@ -13,6 +13,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../util/app_log.dart';
+import '../util/wfw_url_heal.dart';
 import 'auth_api.dart' show AuthException;
 
 /// 密码正确，但学校安全策略要求先完成多因子验证（短信 / 企业微信）。
@@ -37,6 +38,13 @@ class CasAuthApi {
   static const _base = 'https://authserver.gdou.edu.cn';
   static const _directService = 'https://jw.gdou.edu.cn/sso/jziotlogin';
   static const _jw = 'https://jw.gdou.edu.cn';
+
+  /// 官方 WebVPN 模式：认证根换成 wfw 域，但路径仍是 `/authserver/...`，
+  /// 这样 `Path=/authserver` 的 `JSESSIONID`/`route` 才会被携带。
+  static const _wfwBase = 'https://wfw.gdou.edu.cn';
+  static const _wfwHost = 'wfw.gdou.edu.cn';
+  String _authBase = _base;
+  bool _wfwMode = false;
 
   static const _crypto = MethodChannel('cn.gdou.xiuhong/crypto');
 
@@ -116,7 +124,7 @@ class CasAuthApi {
 
   Dio _build() {
     final d = Dio(BaseOptions(
-      baseUrl: _base,
+      baseUrl: _authBase,
       connectTimeout: const Duration(seconds: 15),
       receiveTimeout: const Duration(seconds: 20),
       followRedirects: true,
@@ -155,6 +163,64 @@ class CasAuthApi {
     // 复用它们会直接 Connection refused（日志里 port=33408 那类失败）。
     _dio.httpClientAdapter = _adapterFor(port);
     AppLog.d('登录', port == null ? '认证请求改回直连' : '认证请求改走本地隧道 :$port');
+  }
+
+  /// 切换官方 WebVPN 认证模式：认证根由裸 authserver 改为 wfw 域。
+  ///
+  /// 路径保持 `/authserver/...` 不变，`Path=/authserver` 的会话 Cookie 才会带上；
+  /// service 仍指向裸 `jw.gdou.edu.cn/sso/jziotlogin`（票据受众不可改）。
+  void setWfwMode(bool on) {
+    if (_wfwMode == on) return;
+    _wfwMode = on;
+    _authBase = on ? _wfwBase : _base;
+    // 认证根变了，上一模式抓到的登录页参数（execution/lt/盐）不能复用
+    _generation++;
+    _prepareFuture = null;
+    _prepared = false;
+    _prefetched = null;
+    _salt = '';
+    _hidden.clear();
+    AppLog.d('登录', on ? '认证根切换为官方通道 wfw.gdou.edu.cn' : '认证根恢复裸 authserver');
+    _resetDio();
+  }
+
+  /// 当前认证根是否在官方通道（wfw）上，供会话层对齐通道使用。
+  bool get wfwMode => _wfwMode;
+
+  /// 当前模式下的"登录成功落点"。
+  ///
+  /// - 直连：落到 `jw.gdou.edu.cn` 即成功；
+  /// - 官方通道：必须是**代理后的教务地址**，三种形态都算：
+  ///   `/https://jw.gdou.edu.cn/...`、`/xtgl/...`、`/kbcx/...`；
+  ///   落在 `/authserver` 一律不算（未登录时 GET login 会停在这里）。
+  bool _isSessionLanding(Uri uri) {
+    if (uri.host == _jwHost) return true;
+    if (!_wfwMode || uri.host != _wfwHost) return false;
+    final path = uri.path;
+    if (path.startsWith('/authserver')) return false;
+    if (path.startsWith('/https://jw.gdou.edu.cn')) return true;
+    return path.startsWith('/xtgl/') || path.startsWith('/kbcx/');
+  }
+
+  /// 当前模式下取教务侧会话 Cookie：直连取 jw 域，官方通道取 wfw 域。
+  ///
+  /// 网关按路径作用域下发 Cookie，需要读全三份，否则会漏掉教务子会话：
+  /// `/`（WFWSESSID）、`/authserver`（JSESSIONID/route）、
+  /// `/https://jw.gdou.edu.cn`（代理教务后的会话）。
+  Future<Map<String, String>> _sessionCookies() async {
+    await ready;
+    if (!_wfwMode) return _jwCookies();
+    final root = await _cookiesAt(Uri.parse('$_wfwBase/'));
+    final auth = await _cookiesAt(Uri.parse('$_wfwBase/authserver/'));
+    // 直通形态：网关登录后会把教务会话种在 /xtgl 等真实路径上
+    final xtgl = await _cookiesAt(
+      Uri.parse('$_wfwBase/xtgl/index_initMenu.html'),
+    );
+    final kbcx = await _cookiesAt(
+      Uri.parse('$_wfwBase/kbcx/xskbcx_cxXsgrkb.html'),
+    );
+    final jwProxy = await _cookiesAt(Uri.parse('$_wfwBase/https://jw.gdou.edu.cn/'));
+    return {...root, ...auth, ...xtgl, ...kbcx, ...jwProxy};
   }
 
   /// 认证请求固定直连 authserver（校外时经本地隧道），连接池参数与教务侧一致。
@@ -248,6 +314,9 @@ class CasAuthApi {
       queryParameters: {'service': _directService},
       options: Options(
         responseType: ResponseType.plain,
+        // 官方通道必须手动逐跳跟随：Dart 自动跟随时中间响应的 Set-Cookie 会丢，
+        // 而教务的 JSESSIONID 正是在 sso/jziotlogin?ticket=... 这一跳下发的。
+        followRedirects: !_wfwMode,
         validateStatus: (s) => s != null && s < 500,
       ),
     );
@@ -255,26 +324,47 @@ class CasAuthApi {
       AppLog.d('登录', '登录页预检结果已过期（会话已清理），丢弃');
       return;
     }
-    final html = resp.data is String ? resp.data as String : '';
+    var finalUri = resp.realUri;
+    var html = resp.data is String ? resp.data as String : '';
+    if (_wfwMode) {
+      final (uri, text, status) = await _followRedirects(resp);
+      if (gen != _generation) {
+        AppLog.d('登录', '登录页预检结果已过期（会话已清理），丢弃');
+        return;
+      }
+      AppLog.d(
+        '登录',
+        '官方通道预检逐跳落点：HTTP $status len=${text.length} @${_briefUri(uri.toString())}',
+      );
+      finalUri = uri;
+      html = text;
+    }
     // 认证中心会话未过期时，GET login 会直接带票据跳回教务
-    if (resp.realUri.host == _jwHost) {
-      _prefetched = await _jwCookies();
+    if (_isSessionLanding(finalUri)) {
+      _prefetched = await _sessionCookies();
       _salt = '';
       _hidden.clear();
       _prepared = false;
-      AppLog.d('登录', '认证会话仍然有效，直接复用教务 Cookie');
+      AppLog.d(
+        '登录',
+        '认证会话仍然有效，直接复用教务 Cookie @${_briefUri(finalUri.toString())}',
+      );
       return;
     }
     // 上一次多因子未完成时，GET login 会停在多因子页：直接把验证态接回来
-    if (_isMfaPage(resp.realUri.toString(), html)) {
+    if (_isMfaPage(finalUri.toString(), html)) {
       _prefetched = null;
-      await _captureMfa(html, resp.realUri, '');
+      await _captureMfa(html, finalUri, '');
       _prepared = false;
       _hidden.clear();
       _salt = '';
       AppLog.w('登录', '认证会话仍处于多因子验证态（type=$_mfaType）');
       return;
     }
+    AppLog.d(
+      '登录',
+      '认证登录页解析前落点：${_briefUri(finalUri.toString())} len=${html.length}',
+    );
     _parseLoginPage(html);
     _prepared = true;
     AppLog.d(
@@ -353,6 +443,63 @@ class CasAuthApi {
     return Uint8List.fromList(resp.data ?? const []);
   }
 
+  /// 激活 wfw 门户会话（代理权限）。
+  ///
+  /// 只用 `service=教务SSO` 换票时，网关只建了 SSO 会话、没有门户授权，
+  /// 于是所有教务代理路径都会 302 回裸域（文件管理能进、教务不能进）。
+  /// 参考实现会用 `service=https://wfw.gdou.edu.cn/` 再换一次票据来激活门户。
+  Future<void> activateWfwPortal() async {
+    await ready;
+    if (!_wfwMode) return;
+    try {
+      final resp = await _dio.get(
+        '/authserver/login',
+        queryParameters: {'service': '$_wfwBase/'},
+        options: Options(
+          responseType: ResponseType.plain,
+          followRedirects: false,
+          validateStatus: (s) => s != null && s < 600,
+        ),
+      );
+      final loc = resp.headers.value('location') ?? '-';
+      AppLog.d('登录', '门户激活：HTTP ${resp.statusCode} → ${_briefUri(loc)}');
+      final (uri, html, status) = await _followRedirects(resp);
+      AppLog.d(
+        '登录',
+        '门户激活落点：HTTP $status len=${html.length} @${_briefUri(uri.toString())}',
+      );
+    } catch (e) {
+      AppLog.w('登录', '门户激活失败（继续）：$e');
+    }
+  }
+
+  /// 门户激活后再换一次教务票据。
+  ///
+  /// 网关按 realm 分开授权（日志里分别是 `urlss_file` 与 `urlss_jw`），
+  /// 顺序反了（先换教务票、后激活门户）教务会话不会被建立。
+  Future<void> _mintJwTicket() async {
+    try {
+      final resp = await _dio.get(
+        '/authserver/login',
+        queryParameters: {'service': _directService},
+        options: Options(
+          responseType: ResponseType.plain,
+          followRedirects: false,
+          validateStatus: (s) => s != null && s < 600,
+        ),
+      );
+      final loc = resp.headers.value('location') ?? '-';
+      AppLog.d('登录', '教务换票：HTTP ${resp.statusCode} → ${_briefUri(loc)}');
+      final (uri, html, status) = await _followRedirects(resp);
+      AppLog.d(
+        '登录',
+        '教务换票落点：HTTP $status len=${html.length} @${_briefUri(uri.toString())}',
+      );
+    } catch (e) {
+      AppLog.w('登录', '教务换票失败（继续）：$e');
+    }
+  }
+
   /// 提交登录。成功返回 jw 域 Cookie；失败抛 [AuthException]（含服务端提示）。
   Future<Map<String, String>> login({
     required String username,
@@ -361,6 +508,13 @@ class CasAuthApi {
   }) async {
     await ready;
     if (!prepared) await prepare();
+    // 官方通道：先用门户 service 激活 WFWSESSID 的代理权限，否则教务路径必然 302
+    await activateWfwPortal();
+    // 门户籍活后再换教务票（顺序反了教务会话不会建立）；仅在会话复用时刷新
+    if (_wfwMode && _prefetched != null) {
+      await _mintJwTicket();
+      _prefetched = await _sessionCookies();
+    }
     final pre = _prefetched;
     if (pre != null) {
       _prefetched = null;
@@ -402,8 +556,8 @@ class CasAuthApi {
         responseType: ResponseType.plain,
         validateStatus: (s) => s != null && s < 500,
         headers: {
-          'Origin': _base,
-          'Referer': '$_base$loginPath',
+          'Origin': _authBase,
+          'Referer': '$_authBase$loginPath',
           'Accept':
               'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
         },
@@ -436,8 +590,8 @@ class CasAuthApi {
       );
       throw MfaRequiredException(userId: _mfaUser, defaultType: _mfaType);
     }
-    if (finalUri.host == _jwHost) {
-      final cookies = await _jwCookies();
+    if (_isSessionLanding(finalUri)) {
+      final cookies = await _sessionCookies();
       if (cookies.isEmpty) {
         throw AuthException('认证成功但未获取到教务会话，请重试');
       }
@@ -463,8 +617,27 @@ class CasAuthApi {
     var hops = 0;
     while (status >= 300 && status < 400 && location != null && location.isNotEmpty) {
       if (++hops > 8) break;
-      final next = _upgradeHttp(uri.resolve(location));
-      AppLog.d('登录', '跟随认证跳转：${_briefUri(next.toString())}');
+      AppLog.d('登录', '跳转原始 Location：${_briefUri(uri.resolve(location).toString())}');
+      var next = _upgradeHttp(uri.resolve(location));
+      // 官方通道：把泄漏到裸 authserver / 裸 jw 的跳转拉回网关内，
+      // 并对 /authserver 路径做归一，保证 Path=/authserver 的会话 Cookie 附带。
+      if (_wfwMode) {
+        final raw = next.toString();
+        final healed = healWfwWrongSsoUrl(raw, offCampusWfw: true) ??
+            keepAuthInsideWfw(raw, offCampusWfw: true) ??
+            normalizeWfwAuthUrl(raw);
+        if (healed != null) next = Uri.parse(healed);
+      }
+      if (next.toString() == uri.toString()) {
+        // 网关把同一地址反复 302 回自己：继续跟只是空耗，直接停下交给上层判定
+        AppLog.w('登录', '跳转回到同一地址，停止跟随：${_briefUri(next.toString())}');
+        break;
+      }
+      AppLog.d(
+        '登录',
+        '跟随认证跳转：${_briefUri(next.toString())}'
+        '${next.queryParameters.containsKey('ticket') ? '[带ticket]' : ''}',
+      );
       final r = await _dio.getUri(
         next,
         options: Options(
@@ -475,6 +648,15 @@ class CasAuthApi {
           headers: {'Referer': uri.toString()},
         ),
       );
+      // 逐跳打出 Set-Cookie 名：官方通道下教务的 JSESSIONID 就藏在这些 3xx 里，
+      // 一旦自动跟随就会丢，必须靠这条日志确认手动跟随是否救回来了。
+      final hopCookies = (r.headers['set-cookie'] ?? const <String>[])
+          .map((c) => c.split('=').first.trim())
+          .where((n) => n.isNotEmpty)
+          .toList();
+      if (hopCookies.isNotEmpty) {
+        AppLog.d('登录', '第$hops跳 Set-Cookie：${hopCookies.join(',')}');
+      }
       uri = r.realUri;
       status = r.statusCode ?? 0;
       html = r.data is String ? r.data as String : '';
@@ -516,7 +698,7 @@ class CasAuthApi {
   Map<String, String> get _xhrHeaders => {
     'X-Requested-With': 'XMLHttpRequest',
     'Accept': 'application/json, text/javascript, */*; q=0.01',
-    'Origin': _base,
+    'Origin': _authBase,
     if (_mfaViewUrl.isNotEmpty) 'Referer': _mfaViewUrl,
   };
 
@@ -700,7 +882,7 @@ class CasAuthApi {
     // 之前按候选 service 逐个探测，一次失败要把整条链路重走一遍，光重试就是 10s+。
     final redirectSvc = _normalizeService(redirect);
     final svc = redirectSvc.isNotEmpty ? redirectSvc : _directService;
-    final url = '$_base/authserver/login?service=${Uri.encodeComponent(svc)}';
+    final url = '$_authBase/authserver/login?service=${Uri.encodeComponent(svc)}';
     var last = '';
     for (var attempt = 1; attempt <= 2; attempt++) {
       try {
@@ -724,8 +906,8 @@ class CasAuthApi {
           last = '仍需多因子验证 @${uri.path}';
           break;
         }
-        if (uri.host == _jwHost) {
-          final cookies = await _jwCookies();
+        if (_isSessionLanding(uri)) {
+          final cookies = await _sessionCookies();
           if (cookies.isNotEmpty) {
             _mfaPending = false;
             AppLog.d('登录', '多因子验证通过，统一身份认证成功');
@@ -795,7 +977,7 @@ class CasAuthApi {
     if (html.contains('captcha')) {
       return '学号或密码不正确，或验证码已失效，请重试';
     }
-    if (uri.host == Uri.parse(_base).host) {
+    if (uri.host == Uri.parse(_authBase).host) {
       return '登录失败，请检查学号与密码';
     }
     return '登录失败，请稍后重试';

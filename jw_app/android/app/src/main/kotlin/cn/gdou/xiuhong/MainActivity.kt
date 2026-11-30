@@ -40,8 +40,6 @@ class MainActivity : FlutterActivity() {
     // Flutter 侧导航通道：既接收 Dart 调用，也主动请求 Dart 展示引导弹窗
     private var navChannel: MethodChannel? = null
     private var pendingGuide = false
-    // 首次启动「一键授权」流程的返回回调（通知 → 精确闹钟 → 电池优化 → MIUI 自启动）
-    private var pendingPermResult: MethodChannel.Result? = null
 
     override fun onResume() {
         super.onResume()
@@ -644,7 +642,11 @@ class MainActivity : FlutterActivity() {
         MethodChannel(messenger, "cn.gdou.xiuhong/notify")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "requestAllPerms" -> startPermFlow(result)
+                    // 只建通知渠道，不主动弹系统权限框（权限由 App 内引导逐项申请）
+                    "ensureChannel" -> {
+                        NotificationHelper.ensureChannel(this)
+                        result.success(true)
+                    }
                     "requestPerm" -> {
                         NotificationHelper.ensureChannel(this)
                         if (android.os.Build.VERSION.SDK_INT >= 33 &&
@@ -679,6 +681,9 @@ class MainActivity : FlutterActivity() {
                             result.error("NOTIFY_SETTINGS_ERR", e.message, null)
                         }
                     }
+                    // 自启动管理页只有 MIUI 有稳定入口，供分步授权判断是否要问这一项
+                    "autoStartSupported" -> result.success(
+                        android.os.Build.MANUFACTURER.equals("xiaomi", ignoreCase = true))
                     "notifyStatus" -> {
                         // 供调试页诊断：通知权限、精确闹钟、已排条数、最近触发时间
                         val am = getSystemService(android.content.Context.ALARM_SERVICE)
@@ -870,126 +875,16 @@ class MainActivity : FlutterActivity() {
             }
     }
 
-    /**
-     * 一次性权限引导：通知权限 → 精确闹钟 → 电池优化白名单 →（MIUI）自启动。
-     *
-     * 逐页串行打开，全部结束后回传最终状态。跳过任意一步都不影响后续步骤，
-     * 用户也可以在「设置 → 权限与后台运行」里重新走一遍。
-     */
-    private fun startPermFlow(result: MethodChannel.Result) {
-        pendingPermResult = result
-        NotificationHelper.ensureChannel(this)
-        val needNotify = android.os.Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        if (needNotify) {
-            ActivityCompat.requestPermissions(
-                this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF_PERM)
-        } else {
-            stepExactAlarm()
-        }
-    }
-
-    private fun stepExactAlarm() {
-        val am = getSystemService(android.content.Context.ALARM_SERVICE)
-            as? android.app.AlarmManager
-        val need = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
-            (am?.canScheduleExactAlarms() != true)
-        if (need) {
-            try {
-                startActivityForResult(
-                    Intent(
-                        android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                        Uri.parse("package:$packageName")
-                    ),
-                    REQ_EXACT_ALARM
-                )
-                return
-            } catch (_: Exception) {
-            }
-        }
-        stepBattery()
-    }
-
-    private fun stepBattery() {
-        if (NotificationHelper.batteryRestricted(this)) {
-            try {
-                startActivityForResult(
-                    Intent(
-                        android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                        Uri.parse("package:$packageName")
-                    ),
-                    REQ_BATTERY_OPT
-                )
-                return
-            } catch (_: Exception) {
-            }
-        }
-        stepAutoStart()
-    }
-
-    private fun stepAutoStart() {
-        // 只有 MIUI 有独立的自启动开关页；其他 ROM 没有稳定的跳转入口
-        if (android.os.Build.MANUFACTURER.equals("xiaomi", ignoreCase = true)) {
-            try {
-                startActivityForResult(
-                    Intent().setComponent(
-                        android.content.ComponentName(
-                            "com.miui.securitycenter",
-                            "com.miui.permcenter.autostart.AutoStartManagementActivity"
-                        )
-                    ),
-                    REQ_AUTOSTART
-                )
-                return
-            } catch (_: Exception) {
-            }
-        }
-        finishPermFlow()
-    }
-
-    private fun finishPermFlow() {
-        val cb = pendingPermResult ?: return
-        pendingPermResult = null
-        val am = getSystemService(android.content.Context.ALARM_SERVICE)
-            as? android.app.AlarmManager
-        val exact = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S ||
-            (am?.canScheduleExactAlarms() ?: false)
-        cb.success(
-            mapOf(
-                "notifications" to NotificationHelper.notificationsEnabled(this),
-                "exact" to exact,
-                "battery" to !NotificationHelper.batteryRestricted(this)
-            )
-        )
-    }
-
     override fun onRequestPermissionsResult(
         requestCode: Int, permissions: Array<out String>, grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQ_NOTIF_PERM) stepExactAlarm()
     }
 
     override fun onActivityResult(
         requestCode: Int, resultCode: Int, data: Intent?
     ) {
         super.onActivityResult(requestCode, resultCode, data)
-        // 一键授权流程的中间步骤：返回后继续下一步
-        when (requestCode) {
-            REQ_EXACT_ALARM -> {
-                stepBattery()
-                return
-            }
-            REQ_BATTERY_OPT -> {
-                stepAutoStart()
-                return
-            }
-            REQ_AUTOSTART -> {
-                finishPermFlow()
-                return
-            }
-        }
         if (requestCode == REQ_PICK_IMAGE) {
             val cb = pendingPickImage
             pendingPickImage = null
@@ -1076,10 +971,6 @@ class MainActivity : FlutterActivity() {
         private const val AUTH_ALIAS = "haipan_auth_key"
         private const val REQ_SAVE_LOG = 7001
         private const val REQ_PICK_IMAGE = 7002
-        private const val REQ_NOTIF_PERM = 7003
-        private const val REQ_EXACT_ALARM = 7004
-        private const val REQ_BATTERY_OPT = 7005
-        private const val REQ_AUTOSTART = 7006
         private var pendingLogText: String? = null
         private var pendingPickImage: MethodChannel.Result? = null
     }

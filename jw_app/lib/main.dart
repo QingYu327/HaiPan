@@ -16,13 +16,18 @@ import 'ui/home/home_shell.dart';
 import 'ui/login/login_page.dart';
 import 'ui/onboarding/onboarding_page.dart';
 import 'ui/widgets/ink_dialog.dart';
+import 'ui/widgets/ink_notice.dart';
 import 'ui/widgets/ink_panel.dart';
 import 'ui/widgets/permission_prompt.dart';
 import 'util/app_log.dart';
+import 'util/auto_login.dart';
 import 'util/build_info.dart';
 import 'util/campus_tunnel.dart';
+import 'util/error_reporter.dart';
 import 'util/lesson_notifier.dart';
 import 'util/server_config.dart';
+import 'util/startup_gate.dart';
+import 'util/term_utils.dart';
 
 void main() {
   // 将初始化和 runApp 放在同一个 zone 内，避免 Binding 初始化 zone 不一致告警
@@ -65,8 +70,12 @@ Future<void> _warmup(ProviderContainer container) async {
     LessonNotifier.init(),
     container.read(settingsProvider.notifier).load(),
     ServerConfig.load(),
+    // 课表同步过的开学日先读回内存，冷启动算周次才不依赖网络
+    TermUtils.loadStarts(),
   ]);
   AppLog.d('启动', '基础初始化 ${sw.elapsedMilliseconds}ms');
+  // 故障上报：只聚合 W/E 级日志，按设备每日限次，避免打满云端 KV 写入额度
+  ErrorReporter.instance.attach();
   // 冷启动也按缓存课表重排一次，避免没打开课表页就漏掉提醒
   await LessonNotifier.scheduleFromCache();
 }
@@ -105,12 +114,16 @@ class _JwAppState extends ConsumerState<JwApp> {
   /// 跳过会记录已提示，之后可在「设置 → 权限与后台运行」重新授权。
   Future<void> _maybePromptPermissions() async {
     if (_permPromptTried) return;
+    // 只在真正登录后引导：首次启动的引导页/登录页上弹「开启必要权限」会互相打架，
+    // 且未登录时提醒也用不上。
+    if (ref.read(sessionProvider).status != SessionStatus.loggedIn) return;
     _permPromptTried = true;
     if (await permissionPrompted()) return;
     if (!mounted) return;
     final ctx = _navKey.currentState?.overlay?.context;
     if (ctx == null || !ctx.mounted) return;
-    await showPermissionPrompt(ctx);
+    // 与公告/更新提示共用启动弹窗队列，避免三层弹窗叠在一起
+    await StartupGate.run(() => showPermissionPrompt(ctx));
   }
 
   @override
@@ -253,7 +266,7 @@ class _JwAppState extends ConsumerState<JwApp> {
     final renew = await showInkDialog(
       ctx,
       title: '登录已失效',
-      message: '需要重新登录才能获取在线数据，账号密码已自动回填。',
+      message: '点「立即续期」会用已保存的账号密码在后台自动重新登录，无需手动输入。',
       cancelText: '稍后',
       confirmText: '立即续期',
     );
@@ -263,8 +276,51 @@ class _JwAppState extends ConsumerState<JwApp> {
       await prefs.setBool(kSessionExpiredAck, true);
       return;
     }
+    await _renewInBackground();
+  }
+
+  /// 后台静默续期：先弹不可关闭的加载卡片，成功直接回主页；
+  /// 需要验证码 / 多因子 / 没存密码时才回落到登录页，并把账号密码填好。
+  Future<void> _renewInBackground() async {
+    final nav = _navKey.currentState;
+    final dialogCtx = nav?.overlay?.context;
+    if (nav == null || dialogCtx == null) return;
+    var dialogOpen = true;
+    unawaited(
+      showDialog<void>(
+        context: dialogCtx,
+        barrierDismissible: false,
+        useRootNavigator: true,
+        builder: (_) => const _RenewingDialog(),
+      ).whenComplete(() => dialogOpen = false),
+    );
+    var outcome = RenewOutcome.failed;
+    try {
+      outcome = await ref.read(sessionProvider.notifier).renewSilently();
+    } finally {
+      if (dialogOpen && nav.mounted) nav.pop();
+    }
+    if (!mounted) return;
+    final ctx = _navKey.currentContext;
+    if (ctx == null || !ctx.mounted) return;
+    if (outcome == RenewOutcome.success) {
+      // 用户知情权：明确告知「过期 → 已自动续期」，而不是只弹一句“登录已恢复”
+      showInkNotice(ctx, '登录已过期，已完成自动续期', title: '续期');
+      return;
+    }
+    final cred = await AutoLoginVault.read();
+    final hint = switch (outcome) {
+      RenewOutcome.needCaptcha => '需要输入验证码，账号密码已填好',
+      RenewOutcome.needMfa => '需要多因子验证，账号密码已填好',
+      RenewOutcome.noCredentials => '未保存账号密码，请手动登录',
+      _ => '自动续期失败，请确认密码后重试',
+    };
+    if (!ctx.mounted) return;
+    showInkNotice(ctx, hint, title: '续期');
     _navKey.currentState?.push(
-      InkPageRoute(builder: (_) => const LoginPage(showGuestButton: false)),
+      InkPageRoute(
+        builder: (_) => LoginPage(showGuestButton: false, prefill: cred),
+      ),
     );
   }
 }
@@ -300,6 +356,39 @@ class _SplashPage extends StatelessWidget {
                 color: Theme.of(context).colorScheme.primary,
               ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 静默续期加载卡片：不可点掉，由 [_JwAppState._renewInBackground] 结束后关闭。
+class _RenewingDialog extends StatelessWidget {
+  const _RenewingDialog();
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(InkRadius.card),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: InkSpacing.xl,
+          vertical: InkSpacing.l,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            const SizedBox(width: InkSpacing.m),
+            Text('正在自动续期…', style: Theme.of(context).textTheme.bodyMedium),
           ],
         ),
       ),

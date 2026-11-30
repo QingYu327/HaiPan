@@ -169,8 +169,15 @@ class _ImageBackdrop extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 背景图只按屏幕像素解码：相机原图动辄 4000px，全尺寸解码会吃掉上百 MB。
+    final media = MediaQuery.maybeOf(context);
+    final dpr = media?.devicePixelRatio ?? 2;
+    final w = ((media?.size.width ?? 1080) * dpr).round().clamp(360, 1600);
+    final h = ((media?.size.height ?? 2400) * dpr).round().clamp(720, 2800);
     Widget image = Image.file(
       File(path),
+      cacheWidth: w,
+      cacheHeight: h,
       fit: BoxFit.cover,
       width: double.infinity,
       height: double.infinity,

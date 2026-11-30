@@ -10,6 +10,7 @@ import '../widgets/app_icons.dart';
 import '../widgets/ink_notice.dart';
 import '../widgets/ink_page.dart';
 import 'log_page.dart';
+import 'notice_page.dart';
 import 'tunnel_page.dart';
 import 'usage_page.dart';
 
@@ -45,6 +46,14 @@ class DebugPage extends ConsumerWidget {
                   iconTone: InkTone.info,
                   onTap: () => Navigator.push(context,
                       InkPageRoute(builder: (_) => const TunnelPage())),
+                ),
+              if (isOwner)
+                InkSettingTile(
+                  title: '公告下发',
+                  icon: AppIcons.notifications,
+                  iconTone: InkTone.info,
+                  onTap: () => Navigator.push(context,
+                      InkPageRoute(builder: (_) => const NoticePage())),
                 ),
               InkSettingTile(
                 title: '运行日志',

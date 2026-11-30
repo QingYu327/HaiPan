@@ -17,6 +17,7 @@ Future<bool> showInkDialog(
   bool danger = false,
   double width = 270,
   TextAlign messageAlign = TextAlign.center,
+  bool showCancel = true,
 }) async {
   final result = await showGeneralDialog<bool>(
     context: context,
@@ -32,6 +33,7 @@ Future<bool> showInkDialog(
       danger: danger,
       width: width,
       messageAlign: messageAlign,
+      showCancel: showCancel,
     ),
     transitionBuilder: (ctx, animation, _, child) {
       final fade = CurvedAnimation(
@@ -66,6 +68,7 @@ class _InkDialog extends StatelessWidget {
     required this.danger,
     required this.width,
     required this.messageAlign,
+    required this.showCancel,
   });
 
   final String title;
@@ -75,6 +78,7 @@ class _InkDialog extends StatelessWidget {
   final bool danger;
   final double width;
   final TextAlign messageAlign;
+  final bool showCancel;
 
   @override
   Widget build(BuildContext context) {
@@ -134,20 +138,23 @@ class _InkDialog extends StatelessWidget {
                 height: 44,
                 child: Row(
                   children: [
-                    Expanded(
-                      child: _DialogAction(
-                        label: cancelText,
-                        color: scheme.onSurfaceVariant,
-                        onTap: () => Navigator.pop(context, false),
+                    // 只有「知道了」这类单向提示才隐藏取消键
+                    if (showCancel) ...[
+                      Expanded(
+                        child: _DialogAction(
+                          label: cancelText,
+                          color: scheme.onSurfaceVariant,
+                          onTap: () => Navigator.pop(context, false),
+                        ),
                       ),
-                    ),
-                    SizedBox(
-                      height: 24,
-                      child: VerticalDivider(
-                        width: InkStroke.hairline,
-                        thickness: InkStroke.hairline,
+                      SizedBox(
+                        height: 24,
+                        child: VerticalDivider(
+                          width: InkStroke.hairline,
+                          thickness: InkStroke.hairline,
+                        ),
                       ),
-                    ),
+                    ],
                     Expanded(
                       child: _DialogAction(
                         label: confirmText,

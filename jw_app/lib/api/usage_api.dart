@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:flutter/services.dart';
@@ -5,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../util/app_log.dart';
+import '../util/build_info.dart';
 import '../util/secure_store.dart';
 import '../util/server_config.dart';
 import '../util/tls_pin.dart';
@@ -26,6 +29,23 @@ class UsageTracker {
   UsageTracker._();
 
   static const String ownerXh = '202411413203'; // 仅此人可见统计入口
+
+  /// Cloudflare Worker 备用线路（统计上报 + 更新黑名单 + 故障上报 + 公告）。
+  /// 构建时可用 `--dart-define=HAIPAN_WORKER=https://xxx.workers.dev` 覆盖，
+  /// 默认走与传输相同的域名（同一 Worker 提供 /gates、/report、/notice）。
+  /// 未配置时自动关闭，主线路（NAS）不受影响。
+  static const String workerBase = String.fromEnvironment(
+    'HAIPAN_WORKER',
+    defaultValue: 'https://gdouapi.cjhong.top',
+  );
+
+  /// Worker 走标准 TLS，不能复用 NAS 的自签证书指纹客户端
+  static final Dio _worker = Dio(
+    BaseOptions(
+      connectTimeout: const Duration(seconds: 8),
+      receiveTimeout: const Duration(seconds: 8),
+    ),
+  );
 
   // 云端受控功能（与 Worker/服务端一致）：
   // 更新用黑名单（update，名单内屏蔽更新）
@@ -284,6 +304,36 @@ class UsageTracker {
     } catch (e) {
       AppLog.e('统计', '上报失败：$e');
     }
+    // 双线路：统计同时写一份到 Cloudflare Worker（失败不影响主流程）
+    if (workerBase.isNotEmpty) unawaited(_reportToWorker(xh.trim()));
+  }
+
+  /// Worker 线路的上报（与 NAS 并驱，任一方可用即可）
+  static Future<void> _reportToWorker(String xh) async {
+    try {
+      final r = await _worker.post<dynamic>(
+        '$workerBase/',
+        data: {'xh': xh},
+        options: Options(contentType: Headers.jsonContentType),
+      );
+      AppLog.d('统计', 'Worker 上报成功 status=${r.statusCode}');
+    } catch (e) {
+      AppLog.w('统计', 'Worker 上报失败：$e');
+    }
+  }
+
+  /// Worker 线路的门控查询（NAS 不可达时兜底）
+  static Future<Map<String, bool>> _fetchGatesFromWorker(String xh) async {
+    final r = await _worker.get<dynamic>(
+      '$workerBase/gates',
+      queryParameters: {'xh': xh},
+    );
+    final d = r.data;
+    if (d is! Map) return const {};
+    return {
+      if (d['updateBlock'] is bool) 'updateBlock': d['updateBlock'] as bool,
+      if (d['app'] is bool) 'app': d['app'] as bool,
+    };
   }
 
   /// 读取统计：count 为用户数，ids 为用户学号列表
@@ -362,6 +412,20 @@ class UsageTracker {
       }
     } catch (e) {
       AppLog.e('风控', '学号$xh0 门控查询失败：$e');
+      // 双线路：NAS 不可达时用 Worker 兜底（更新黑名单 + APP 准入）
+      if (workerBase.isNotEmpty) {
+        try {
+          final w = await _fetchGatesFromWorker(xh0);
+          if (w.isNotEmpty) {
+            result[gateUpdateBlock] = w[gateUpdateBlock] ?? false;
+            result[gateApp] = w[gateApp] ?? false;
+            AppLog.d('风控', 'Worker 兜底门控 $result');
+            return result;
+          }
+        } catch (we) {
+          AppLog.w('风控', 'Worker 门控也失败：$we');
+        }
+      }
     }
     result[gateApp] = await _readAppCache(xh0) ?? false;
     return result;
@@ -521,6 +585,78 @@ class UsageTracker {
     } catch (e) {
       AppLog.e('风控', '名单操作失败：$e');
       return (ok: false, list: const <String>[], error: '$e');
+    }
+  }
+
+  /// 云端公告（登录用户可读）：返回最新公告文本与下发时间，没有公告返回 null。
+  static Future<({String text, int at})?> fetchNotice(String xh) async {
+    final id = xh.trim();
+    if (id.isEmpty) return null;
+    try {
+      final r = await _authed('GET', '$_backendUrl/notice', xh: id);
+      final d = r.data;
+      if (d is Map && d['notice'] is Map) {
+        final n = d['notice'] as Map;
+        final text = '${n['text'] ?? ''}'.trim();
+        if (text.isEmpty) return null;
+        final at = n['at'] is num ? (n['at'] as num).toInt() : 0;
+        return (text: text, at: at);
+      }
+    } catch (e) {
+      AppLog.w('公告', '读取失败：$e');
+    }
+    return null;
+  }
+
+  /// 公告下发 / 清空（仅管理员，空文本表示撤下公告）。
+  static Future<({bool ok, String? error})> publishNotice(String text) async {
+    final sw = Stopwatch()..start();
+    final n = text.trim().length;
+    final name = n == 0 ? '公告撤下' : '公告下发';
+    try {
+      final r = await _authed(
+        'POST',
+        '$_backendUrl/notice',
+        xh: ownerXh,
+        data: {'text': text.trim()},
+      );
+      final d = r.data;
+      if (d is Map && d['ok'] == true) {
+        AppLog.feature(name, ok: true, ms: sw.elapsedMilliseconds,
+            detail: n == 0 ? '已清空' : '$n 字');
+        return (ok: true, error: null);
+      }
+      final err = d is Map ? '${d['error'] ?? '下发失败'}' : '下发失败';
+      AppLog.feature(name, ok: false, ms: sw.elapsedMilliseconds, detail: err);
+      return (ok: false, error: err);
+    } catch (e) {
+      AppLog.feature(name, ok: false, ms: sw.elapsedMilliseconds, detail: '$e');
+      return (ok: false, error: '$e');
+    }
+  }
+
+  /// 故障日志上报到 Cloudflare Worker（未配置 Worker 时静默跳过）。
+  /// 只上报已脱敏的 W/E 级日志，且由调用方控制「每设备每天 ≤2 次」。
+  static Future<bool> reportFaults({
+    required String device,
+    required List<Map<String, dynamic>> bundle,
+  }) async {
+    if (workerBase.isEmpty || bundle.isEmpty) return false;
+    try {
+      final r = await _worker.post<dynamic>(
+        '$workerBase/report',
+        data: {
+          'version': BuildInfo.label,
+          'device': device,
+          'bundle': bundle,
+        },
+        options: Options(contentType: Headers.jsonContentType),
+      );
+      final d = r.data;
+      return d is Map && d['ok'] == true;
+    } catch (e) {
+      AppLog.w('上报', '故障上报失败：$e');
+      return false;
     }
   }
 

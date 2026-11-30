@@ -102,6 +102,24 @@ class AppLog {
   static void w(String tag, String msg) => _add('W', tag, msg);
   static void e(String tag, String msg) => _add('E', tag, msg);
 
+  /// 功能埋点：只记关键功能的成功/失败与耗时，不记点击、翻页等流水。
+  /// 成功走 D 级（关闭详细日志后不显示），失败走 W 级（始终保留）。
+  static void feature(
+    String name, {
+    required bool ok,
+    int? ms,
+    String? detail,
+  }) {
+    final cost = ms == null ? '' : '（${ms}ms）';
+    final extra =
+        (detail == null || detail.trim().isEmpty) ? '' : ' · ${detail.trim()}';
+    if (ok) {
+      d('功能', '$name 完成$cost$extra');
+    } else {
+      w('功能', '$name 失败$cost$extra');
+    }
+  }
+
   /// 设置是否输出详细（调试级）日志并持久化
   static Future<void> setDetail(bool on) async {
     debugDetail = on;
@@ -113,13 +131,18 @@ class AppLog {
     _add('D', '日志', '输出详细日志 → ${on ? '开启（调试级）' : '关闭（仅警告/错误）'}');
   }
 
+  /// W/E 级日志回调（故障上报用）。只传已脱敏的正文，回调内不得再写日志，
+  /// 否则会形成「记录 → 上报 → 再记录」的递归。
+  static void Function(String level, String tag, String msg)? onRecord;
+
   static void _add(String lvl, String tag, String msg) {
     final now = DateTime.now().toLocal();
     // 落盘前统一脱敏：任何调用方即使传入学号，也不会以明文写入日志
-    _entries.insert(
-        0, '${now.toIso8601String()} [$lvl] [$tag] ${mask(msg)}'.trim());
+    final body = mask(msg);
+    _entries.insert(0, '${now.toIso8601String()} [$lvl] [$tag] $body'.trim());
     _prune();
     _persist();
+    if (lvl == 'E' || lvl == 'W') onRecord?.call(lvl, tag, body);
   }
 
   static DateTime _cutoff() =>

@@ -15,6 +15,7 @@ class InkPageScaffold extends StatelessWidget {
     this.children = const [],
     this.body,
     this.fab,
+    this.fabLocation = FloatingActionButtonLocation.endFloat,
     this.showBack = false,
     this.scrollable = true,
     this.padding,
@@ -29,6 +30,9 @@ class InkPageScaffold extends StatelessWidget {
   /// 填充标题下方剩余高度的主体（与 [children] 二选一，异步页面用）。
   final Widget? body;
   final Widget? fab;
+
+  /// 悬浮按钮停靠位置（默认右下；日志等需要「回顶」的页面放左下角）。
+  final FloatingActionButtonLocation fabLocation;
 
   /// 二级页标记：显示返回按钮（左缘手势返回仍保留）。
   final bool showBack;
@@ -95,6 +99,7 @@ class InkPageScaffold extends StatelessWidget {
               padding: EdgeInsets.only(bottom: _navSpace(context)),
               child: fab,
             ),
+      floatingActionButtonLocation: fabLocation,
       bottomNavigationBar: bottom == null
           ? null
           : DecoratedBox(

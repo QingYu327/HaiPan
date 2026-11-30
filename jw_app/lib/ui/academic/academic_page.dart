@@ -61,6 +61,13 @@ class AcademicPage extends ConsumerWidget {
                 inkPagePadding(context).bottom,
               ),
               children: [
+                if (ref.read(sessionProvider).browsing) ...[
+                  const InkBanner(
+                    message: '未登录，当前显示上次同步的离线数据，登录后可刷新',
+                    icon: AppIcons.cloudOff,
+                  ),
+                  const SizedBox(height: InkSpacing.s),
+                ],
                 _ProgressCard(overview: d.overview),
                 _WarnBanner(overview: d.overview),
                 if (d.categories.isNotEmpty) ...[

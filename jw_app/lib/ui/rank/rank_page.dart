@@ -50,6 +50,15 @@ class _RankPageState extends ConsumerState<RankPage> {
 
   @override
   Widget build(BuildContext context) {
+    // 未登录不发起任何接口请求：直接给登录引导，避免请求报错后整页灰屏
+    final session = ref.watch(sessionProvider);
+    if (session.status != SessionStatus.loggedIn) {
+      return const InkPageScaffold(
+        showBack: true,
+        title: '绩点排名',
+        body: GuestEmptyView(message: '登录后即可查询绩点排名'),
+      );
+    }
     final meta = ref.watch(rankMetaProvider);
     // 查询结果回来后给一次灵动岛反馈（同一条件只提示一次）
     if (_queried && _qs != null && _zz != null) {
@@ -77,10 +86,12 @@ class _RankPageState extends ConsumerState<RankPage> {
               padding: EdgeInsets.all(InkSpacing.xxl),
               child: Center(child: CircularProgressIndicator()),
             ),
-            error: (e, _) => ErrorView(
-              error: e,
-              onRetry: () => ref.refresh(rankMetaProvider),
-            ),
+            error: (e, _) => session.browsing
+                ? const GuestEmptyView(message: '登录后即可查询绩点排名')
+                : ErrorView(
+                    error: e,
+                    onRetry: () => ref.refresh(rankMetaProvider),
+                  ),
             data: (m) {
               final options = _filterByEnrollment(m.xnqOptions);
               if (_qs == null && options.isNotEmpty) {

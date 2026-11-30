@@ -10,6 +10,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../util/app_log.dart';
+import '../util/wfw_url_heal.dart'
+    show healWfwWrongSsoUrl, keepAuthInsideWfw, normalizeWfwAuthUrl;
 
 /// 会话过期异常：任何数据接口返回登录页 HTML / 302 时抛出
 class SessionExpiredException implements Exception {
@@ -36,13 +38,27 @@ class JwClient {
   static const wfwBase = 'https://wfw.gdou.edu.cn';
   static const wfwJwBase = wfwBase;
 
-  /// 官方通道下教务请求的统一前缀（网关会话 Cookie 的作用域）
-  static const _wfwPrefix = '/https://jw.gdou.edu.cn';
+  /// 官方通道下教务请求的前缀（网关会话 Cookie 的作用域）。
+  ///
+  /// 旧版网关用 `/https://jw.gdou.edu.cn` 拼接式前缀，新版零信任会改成
+  /// `/http/<哈希>` 形态，所以这里改成运行期从门户页里抓取并持久化。
+  String _wfwPrefix = defaultWfwPrefix;
+
+  /// 兼容老网关的默认前缀（抓不到新前缀时继续用它）
+  static const defaultWfwPrefix = '/https://jw.gdou.edu.cn';
+
+  static const _kPrefWfwPrefix = 'jw.wfw_prefix';
 
   /// 是否已切到官方通道（持久化，冷启动时在 _init 里恢复）
   bool _wfw = false;
   bool get wfwMode => _wfw;
   static const _kPrefWfw = 'jw.wfw';
+
+  /// 桌面 UA：正方页面与学校零信任网关在移动端 UA 下会降级渲染甚至拿不到数据，
+  /// 因此 Dio 与 WebView 统一使用同一串桌面 UA。
+  static const desktopUserAgent =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 Edg/126.0.0.0';
 
   final Dio dio = Dio(
     BaseOptions(
@@ -51,9 +67,7 @@ class JwClient {
       receiveTimeout: const Duration(seconds: 20),
       followRedirects: true,
       // 桌面 UA，避免服务端按移动端降级
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 Edg/126.0.0.0',
-      },
+      headers: {'User-Agent': desktopUserAgent},
     ),
   );
 
@@ -69,8 +83,8 @@ class JwClient {
   JwClient() {
     dio.interceptors.add(
       InterceptorsWrapper(
-        // 官方通道：网关把会话 Cookie 绑在 `/https://jw.gdou.edu.cn` 前缀路径上，
-        // 所有教务请求都要带上同样的前缀，否则探测会被判为未登录
+        // 官方通道：网关把会话 Cookie 绑在代理前缀路径上，
+        // 所有教务请求都要带上同一个前缀，否则探测会被判为未登录
         onRequest: (o, handler) {
           if (_wfw) {
             final p = o.path;
@@ -87,6 +101,8 @@ class JwClient {
           if (e.response?.statusCode == 302) {
             final path = e.requestOptions.path;
             if (!path.contains('login')) {
+              // 先让会话层尝试自愈（换通道 / 静默续期），失败才会提示用户
+              onSessionExpired?.call();
               return handler.reject(
                 DioException(
                   requestOptions: e.requestOptions,
@@ -111,6 +127,19 @@ class JwClient {
               }
             } catch (err) {
               AppLog.w('通道', '连接失败兜底未成功：$err');
+              // 隧道刚建立时上游可能还没就绪（本地代理会回 901）：
+              // 等一拍再试一次，避免首屏课表/考试在第一秒就判定失败。
+              final st =
+                  err is DioException ? err.response?.statusCode ?? 0 : 0;
+              if (st == 901) {
+                await Future<void>.delayed(const Duration(milliseconds: 900));
+                try {
+                  final resp = await dio.fetch<dynamic>(e.requestOptions);
+                  return handler.resolve(resp);
+                } catch (e2) {
+                  AppLog.w('通道', '隧道就绪后重试仍失败：$e2');
+                }
+              }
             }
           }
           handler.next(e);
@@ -124,9 +153,10 @@ class JwClient {
     try {
       final prefs = await SharedPreferences.getInstance();
       _wfw = prefs.getBool(_kPrefWfw) ?? false;
+      _wfwPrefix = prefs.getString(_kPrefWfwPrefix) ?? defaultWfwPrefix;
       if (_wfw) {
         dio.options.baseUrl = wfwJwBase;
-        AppLog.d('通道', '恢复官方 WebVPN 通道（wfw）');
+        AppLog.d('通道', '恢复官方 WebVPN 通道（前缀 $_wfwPrefix）');
       }
       final dir = await getApplicationSupportDirectory();
       _jar = PersistCookieJar(
@@ -165,11 +195,17 @@ class JwClient {
     if (response.requestOptions.extra[_kWarmUp] == true) {
       return handler.next(response);
     }
+    // 手动跟随的中间跳转：可能是登录页/跳转页，不能在这里直接判会话过期
+    if (response.requestOptions.extra[_kHop] == true) {
+      return handler.next(response);
+    }
     final path = response.requestOptions.path;
     final isLoginPage = path.contains('login') || path.contains('slogin');
     final data = response.data;
     if (!isLoginPage && data is String && data.contains('login_slogin')) {
       AppLog.w('网络', '会话过期，路径：$path');
+      // 先让会话层尝试自愈（换通道 / 静默续期），失败才会提示用户
+      onSessionExpired?.call();
       return handler.reject(
         DioException(
           requestOptions: response.requestOptions,
@@ -197,21 +233,50 @@ class JwClient {
     await ready;
     final sw = Stopwatch()..start();
     try {
-      final resp = await dio.post(
+      final refHeader = _absoluteReferer(referer);
+      var resp = await dio.post(
         path,
         data: data,
         options: Options(
           contentType: Headers.formUrlEncodedContentType,
           responseType: responseType,
-          headers: {'X-Requested-With': 'XMLHttpRequest', 'Referer': ?referer},
+          // 官方通道必须手动逐跳跟随，否则中间 Set-Cookie 会丢
+          followRedirects: !_wfw,
+          validateStatus: _wfw ? (_) => true : null,
+          headers: {
+            'X-Requested-With': 'XMLHttpRequest',
+            'Referer': ?refHeader,
+          },
         ),
       );
+      if (_wfw) resp = await _followHealed(resp);
       AppLog.d('网络', 'POST $path → ${resp.statusCode}（${sw.elapsedMilliseconds}ms）');
       return resp;
     } on DioException catch (e) {
-      AppLog.e('网络', 'POST $path 失败：$e');
+      final code = e.response?.statusCode;
+      final body = e.response?.data;
+      var snippet =
+          body is String ? body.replaceAll(RegExp(r'\s+'), ' ').trim() : '';
+      if (snippet.length > 180) snippet = snippet.substring(0, 180);
+      AppLog.e(
+        '网络',
+        'POST $path 失败：$e'
+        '${code != null ? ' [HTTP $code] $snippet' : ''}',
+      );
       _rethrowUnwrapped(e);
     }
+  }
+
+  /// 相对 Referer 补成绝对地址：HTTP 规范要求绝对 URI，
+  /// 网关 WAF 会因 `/kbcx/...` 这种相对 Referer 直接回 403。
+  String? _absoluteReferer(String? referer) {
+    if (referer == null || referer.isEmpty) return null;
+    if (referer.startsWith('http://') || referer.startsWith('https://')) {
+      return referer;
+    }
+    final path = referer.startsWith('/') ? referer : '/$referer';
+    if (_wfw) return '$wfwBase$_wfwPrefix$path';
+    return '$base$path';
   }
 
   Future<Response> getHtml(
@@ -222,15 +287,17 @@ class JwClient {
     await ready;
     final sw = Stopwatch()..start();
     try {
-      final resp = await dio.get(
+      var resp = await dio.get(
         path,
         queryParameters: query,
         options: Options(
           responseType: ResponseType.plain,
-          followRedirects: followRedirects,
+          // 官方通道统一手动逐跳跟随：自动跟随会丢中间 Set-Cookie、跳出 wfw
+          followRedirects: followRedirects && !_wfw,
           validateStatus: (s) => s != null && s < 400 || s == 302,
         ),
       );
+      if (_wfw) resp = await _followHealed(resp);
       AppLog.d('网络', 'GET $path → ${resp.statusCode}（${sw.elapsedMilliseconds}ms）');
       return resp;
     } on DioException catch (e) {
@@ -250,11 +317,16 @@ class JwClient {
           responseType: ResponseType.plain,
           followRedirects: false,
           validateStatus: (s) => s != null && s < 400,
+          // 探测本身就是「确认是否失效」，不再回调会话层触发自愈，否则会递归
+          extra: {_kHop: true},
         ),
       );
       // 302 → 登录页；200 且内容是登录页（历史 cookie 残留场景）
       if (resp.statusCode == 302) {
-        AppLog.d('网络', '登录态探针：302 未登录');
+        AppLog.d(
+          '网络',
+          '登录态探针：302 未登录 → ${resp.headers.value('location') ?? '-'}',
+        );
         return false;
       }
       final data = resp.data;
@@ -281,6 +353,184 @@ class JwClient {
     }
   }
 
+  /// 尝试复用「另一条通道」的既有会话。
+  ///
+  /// 校园网直连的会话 Cookie 落在 jw.gdou.edu.cn，教务 WEBVPN 的落在
+  /// wfw.gdou.edu.cn，两者互不通用：用户从校内走到校外（或反过来）时，
+  /// 当前通道的会话会失效，但另一条通道此前登录留下的会话往往仍然有效。
+  /// 这里用独立请求探测，只有确认有效才切过去并持久化，失败完全不影响当前连接。
+  Future<bool> switchToOtherChannelIfAlive() async {
+    await ready;
+    final jar = _jar;
+    if (jar == null) return false;
+    final nextWfw = !_wfw;
+    final prevProxy = _proxyPort;
+    // 独立 Dio：探测失败不会污染主连接的 baseUrl / 连接池
+    final probe = Dio(
+      BaseOptions(
+        baseUrl: nextWfw ? wfwBase : base,
+        connectTimeout: const Duration(seconds: 6),
+        receiveTimeout: const Duration(seconds: 8),
+        responseType: ResponseType.plain,
+        followRedirects: false,
+        validateStatus: (s) => s != null && s < 400,
+        headers: {'User-Agent': desktopUserAgent},
+      ),
+    )
+      ..httpClientAdapter = _adapter(nextWfw ? null : prevProxy)
+      ..interceptors.add(CookieManager(jar));
+    var ok = false;
+    try {
+      final resp = await probe.get<dynamic>(
+        nextWfw
+            ? '$_wfwPrefix/kbcx/xskbcx_cxXsgrkbIndex.html'
+            : '/kbcx/xskbcx_cxXsgrkbIndex.html',
+        queryParameters: {'gnmkdm': 'N2151', 'layout': 'default'},
+      );
+      final text = resp.data is String ? resp.data as String : '';
+      ok = resp.statusCode == 200 &&
+          !text.contains('login_slogin') &&
+          !text.contains('pwdEncryptSalt') &&
+          !text.contains('id="pwdFromId"');
+    } catch (_) {
+      ok = false;
+    } finally {
+      probe.close(force: true);
+    }
+    if (!ok) return false;
+    _wfw = nextWfw;
+    dio.options.baseUrl = nextWfw ? wfwJwBase : base;
+    dio.httpClientAdapter = _adapter(nextWfw ? null : prevProxy);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (nextWfw) {
+        await prefs.setBool(_kPrefWfw, true);
+      } else {
+        await prefs.remove(_kPrefWfw);
+      }
+    } catch (_) {}
+    AppLog.d('通道', '复用${nextWfw ? '教务 WEBVPN' : '校园网直连'}通道的既有会话');
+    return true;
+  }
+
+  /// 更新官方通道的代理前缀（从门户页里抓到的真实形态），并持久化。
+  /// 形如 `/http/<hash>` 或 `/https://jw.gdou.edu.cn`。
+  Future<void> setWfwPrefix(String prefix) async {
+    var p = prefix.trim();
+    while (p.endsWith('/')) {
+      p = p.substring(0, p.length - 1);
+    }
+    if (p.isEmpty || p == _wfwPrefix) return;
+    _wfwPrefix = p;
+    AppLog.d('通道', '官方通道前缀更新为 $p');
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_kPrefWfwPrefix, p);
+    } catch (_) {}
+  }
+
+  /// 官方通道预热：完整跟随一次重定向链，让网关把「教务子会话」建起来。
+  ///
+  /// 只拿门户 Cookie 时，请求教务一律 302；先按网关的跳转走一遍，
+  /// 往往会先落到带 ticket 的 sso 再回跳，之后教务才认可会话。
+  Future<void> warmWfwSession() async {
+    try {
+      final r = await dio.get<dynamic>(
+        '$_wfwPrefix/',
+        options: Options(
+          responseType: ResponseType.plain,
+          followRedirects: true,
+          validateStatus: (_) => true,
+          headers: {'Referer': 'https://wfw.gdou.edu.cn/'},
+        ),
+      );
+      AppLog.d('通道', '官方通道预热 ${r.statusCode} ${_briefPath(r)}');
+    } catch (e) {
+      AppLog.w('通道', '官方通道预热失败：$e');
+    }
+  }
+
+  /// 诊断日志用：请求最终落点（去掉查询串，避免 ticket 进日志）
+  static String _briefPath(Response r) {
+    final p = r.requestOptions.path;
+    final q = p.indexOf('?');
+    return q < 0 ? p : p.substring(0, q);
+  }
+
+  /// 官方通道下手动逐跳跟随跳转。
+  ///
+  /// 必须手动跟随的两个原因：
+  /// 1. Dart 的 HttpClient 自动跟随时，中间每一跳的 `Set-Cookie` 都会丢，
+  ///    而教务的 `JSESSIONID` 正是在 `sso/jziotlogin?ticket=...` 这一跳下发的；
+  /// 2. 网关会把相对 Location 按后端主机解析后吐成裸域地址，自动跟随会直接跳出 wfw。
+  /// 这里逐跳重写 Location 再重新请求，让 CookieManager 能保存每一跳的 Cookie。
+  Future<Response<dynamic>> _followHealed(Response<dynamic> first) async {
+    var resp = first;
+    var current = resp.requestOptions.uri.toString();
+    for (var hop = 0; hop < 6; hop++) {
+      final status = resp.statusCode ?? 0;
+      final loc = resp.headers.value('location');
+      if (status < 300 || status >= 400 || loc == null || loc.isEmpty) break;
+      final next = _healLocation(loc, current);
+      if (next == current) {
+        AppLog.w('网络', '跳转回到同一地址，停止跟随：${_briefUrlText(next)}');
+        break;
+      }
+      AppLog.d('网络', '跟随跳转：${_briefUrlText(next)}');
+      resp = await dio.getUri<dynamic>(
+        Uri.parse(next),
+        options: Options(
+          responseType: resp.requestOptions.responseType,
+          followRedirects: false,
+          validateStatus: (_) => true,
+          headers: {'Referer': current},
+          extra: {_kHop: true},
+        ),
+      );
+      current = resp.requestOptions.uri.toString();
+    }
+    // 中间跳转不能判会话，但最终响应就是业务结果：这里补一次判定，
+    // 否则官方通道下会话失效时只会得到一个认不出来的登录页。
+    final data = resp.data;
+    if (data is String && data.contains('login_slogin')) {
+      final path = resp.requestOptions.path;
+      if (!path.contains('login') &&
+          first.requestOptions.extra[_kWarmUp] != true) {
+        AppLog.w('网络', '官方通道返回登录页，会话已失效');
+        onSessionExpired?.call();
+      }
+    }
+    return resp;
+  }
+
+  /// 按 RN 的六条规则重写 Location，把跳转留在网关内
+  String _healLocation(String loc, String reqUrl) {
+    final abs = Uri.tryParse(loc);
+    if (abs != null && abs.hasScheme) {
+      return healWfwWrongSsoUrl(loc, offCampusWfw: true) ??
+          keepAuthInsideWfw(loc, offCampusWfw: true) ??
+          normalizeWfwAuthUrl(loc) ??
+          loc;
+    }
+    if (loc.startsWith('/')) {
+      if (reqUrl.contains('/https://jw.gdou.edu.cn')) {
+        return '$wfwBase/https://jw.gdou.edu.cn$loc';
+      }
+      if (reqUrl.contains('/https://authserver.gdou.edu.cn')) {
+        return '$wfwBase$loc';
+      }
+      // 直通形态（`wfw/xtgl/...`）下的相对跳转仍留在直通路径
+      if (reqUrl.startsWith(wfwBase)) return '$wfwBase$loc';
+    }
+    return loc;
+  }
+
+  /// 日志用：URL 去查询串（可能含 ticket）
+  static String _briefUrlText(String url) {
+    final q = url.indexOf('?');
+    return q < 0 ? url : url.substring(0, q);
+  }
+
   Future<void> clearCookies() async {
     await ready;
     await _jar?.deleteAll();
@@ -290,6 +540,20 @@ class JwClient {
       dio.options.baseUrl = base;
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_kPrefWfw);
+    }
+  }
+
+  /// 只清某一条通道的会话 Cookie（另一条通道保留）。
+  ///
+  /// 直连与官方 WebVPN 的会话分别落在 jw / wfw 域，重新登录时只应清掉
+  /// 当前通道的旧会话：另一条通道的会话在换网络环境后还能直接复用。
+  Future<void> clearChannelCookies({required bool wfw}) async {
+    await ready;
+    try {
+      await _jar?.delete(Uri.parse(wfw ? '$wfwBase/' : '$base/'));
+      AppLog.d('通道', '已清理${wfw ? '教务 WEBVPN' : '校园网直连'}通道的旧会话');
+    } catch (e) {
+      AppLog.w('通道', '清理通道会话失败：$e');
     }
   }
 
@@ -313,6 +577,25 @@ class JwClient {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kPrefWfw, true);
     AppLog.d('通道', '已切换到官方 WebVPN 通道（${cookies.length} 个 Cookie）');
+  }
+
+  /// 从官方 WebVPN 切回教务直连（保留 Cookie，只切 baseUrl 与持久化标记）。
+  Future<void> disableWfw() async {
+    await ready;
+    if (!_wfw) return;
+    _wfw = false;
+    dio.options.baseUrl = base;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kPrefWfw);
+    AppLog.d('通道', '已切回教务直连');
+  }
+
+  /// 撤销本地隧道代理，教务请求恢复直连（连接池一并重建）。
+  void clearProxy() {
+    if (_proxyPort == null) return;
+    _proxyPort = null;
+    dio.httpClientAdapter = _adapter(null);
+    AppLog.d('通道', '教务请求改回直连');
   }
 
   /// 把 Cookie 落到指定域名（wfw 与 jw 域各自独立）
@@ -382,6 +665,9 @@ class JwClient {
 
   /// 预热请求的标记：跳过会话过期判定，避免把登录页响应误判为掉登录。
   static const String _kWarmUp = 'warmUp';
+
+  /// 手动跟随的中间跳转标记：跳过会话过期判定，交给最终响应判断。
+  static const String _kHop = 'wfwHop';
 }
 
 final jwClientProvider = Provider<JwClient>((ref) {

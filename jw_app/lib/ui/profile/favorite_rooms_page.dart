@@ -5,8 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../api/jw_apis.dart';
+import '../../providers/session_provider.dart';
 import '../../theme/ink_tokens.dart';
 import '../../util/app_log.dart';
+import '../../util/error_text.dart';
 import '../../util/term_utils.dart';
 import '../widgets/app_icons.dart';
 import '../widgets/common.dart';
@@ -104,7 +106,6 @@ class _FavoriteRoomsPageState extends ConsumerState<FavoriteRoomsPage> {
   // 结果
   List<EmptyRoom>? _rooms;
   bool _loading = false;
-  String? _error;
   bool _unionUsed = false; // 是否走了"合并多时段"回退
   // 结果内快速筛选（不发请求，纯本地过滤）
   bool _onlyFree = false;
@@ -277,17 +278,18 @@ class _FavoriteRoomsPageState extends ConsumerState<FavoriteRoomsPage> {
       showInkToast(context, '请至少选择周次、星期和节次各一项');
       return;
     }
+    // 空教室走的是教务登录态接口，未登录时只会返回登录页，直接提示更清楚
+    if (ref.read(sessionProvider).status != SessionStatus.loggedIn) {
+      showInkToast(context, '未登录，请先登录后再查询空教室', error: true);
+      return;
+    }
     final gen = ++_searchGen;
     setState(() {
       _loading = true;
-      _error = null;
       _rooms = null;
       _unionUsed = false;
     });
-    AppLog.d(
-      '空教室',
-      '查询 周${_weeks.join(',')} 星期${_weekdays.join(',')} 节${_jcds.join(',')} 校区$_xqhId 楼$_lh 类别$_categoryId',
-    );
+    final sw = Stopwatch()..start();
     try {
       var list = await ref
           .read(emptyRoomApiProvider)
@@ -335,14 +337,27 @@ class _FavoriteRoomsPageState extends ConsumerState<FavoriteRoomsPage> {
               : '查到 ${sorted.length} 间空闲教室',
         );
       }
-      AppLog.d('空教室', '查询完成：${sorted.length} 间（合并=$_unionUsed）');
+      AppLog.feature(
+        '空教室查询',
+        ok: true,
+        ms: sw.elapsedMilliseconds,
+        detail: '${sorted.length} 间${_unionUsed ? '（合并查询）' : ''}',
+      );
     } catch (e) {
       if (!mounted || gen != _searchGen) return;
-      AppLog.e('空教室', '查询失败：$e');
-      setState(() {
-        _loading = false;
-        _error = '$e';
-      });
+      AppLog.feature(
+        '空教室查询',
+        ok: false,
+        ms: sw.elapsedMilliseconds,
+        detail: '$e',
+      );
+      // 原始异常只进日志页，界面统一给一句可读原因
+      setState(() => _loading = false);
+      showInkToast(
+        context,
+        friendlyErrorText(e, action: '查询空教室'),
+        error: true,
+      );
     }
   }
 
@@ -467,7 +482,11 @@ class _FavoriteRoomsPageState extends ConsumerState<FavoriteRoomsPage> {
       AppLog.e('空教室', '使用情况查询失败：$e');
       if (!mounted) return;
       _dismissLoading();
-      showInkToast(context, '查询失败：$e', error: true);
+      showInkToast(
+        context,
+        friendlyErrorText(e, action: '查询教室使用情况'),
+        error: true,
+      );
     }
   }
 
@@ -672,14 +691,6 @@ class _FavoriteRoomsPageState extends ConsumerState<FavoriteRoomsPage> {
                 ],
               ),
             ),
-            if (_error != null) ...[
-              const SizedBox(height: InkSpacing.m),
-              InkBanner(
-                message: '查询失败：$_error',
-                tone: InkTone.danger,
-                icon: AppIcons.error,
-              ),
-            ],
             if (_rooms != null) ...[
               if (_rooms!.isEmpty) ...[
                 const SizedBox(height: InkSpacing.l),

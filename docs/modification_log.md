@@ -11,6 +11,82 @@
 > 6. 遗留问题与下一步。
 > 新批次写在最上方（最新在前）。
 
+## 2026-12-01 · Batch129：跨网络环境复用两条通道的会话（修复误报「登录续期」）
+
+### 现象
+- 校园网直连登录后再到校外（或相反），App 提示「登录已失效」；换回原网络又能用。
+- 用户反馈两套凭证不通用。核对代码确认：直连会话 Cookie 在 `jw.gdou.edu.cn`，
+  官方 WEBVPN 会话 Cookie 在 `wfw.gdou.edu.cn`，确实互不通用。
+
+### 根因（3 条）
+1. `SessionNotifier._probeInBackground()` 只探当前通道，失败就 `clearCookies()` **全清**，
+   把另一条通道仍然有效的会话一并删掉，换回原网络也恢复不了。
+2. 后台握手失败直接置 `loggedOut + stayHome` 并弹续期，没有任何恢复尝试。
+3. 静默续期固定用直连认证根登录，wfw 通道下会把 wfw 域 Cookie 写进 jw 域（错配，续期必失败）。
+
+### 修复
+- `JwClient.switchToOtherChannelIfAlive()`：用独立 Dio（同一 CookieJar）探测另一条通道，
+  命中才切换并持久化 `jw.wfw`，失败完全还原，不污染主连接。
+- `JwClient.clearChannelCookies(wfw:)`：只清一条通道的旧会话；`loginWithSso` / `loginWithWfw`
+  改为只清当前通道，另一条通道的会话保留下来供换网时复用。主动退出登录仍全清。
+- `SessionNotifier` 新增自愈链 `_recoverSession()`：当前通道 → 回校园网先切直连 → 另一条通道 →
+  静默续期；只有整条链失败才置失效并提示。`_recoverAfterExpired()` 同时接到
+  `onSessionExpired`（业务请求或 wfw 最终响应撞登录页时触发）和 5 分钟心跳上。
+- `_silentLogin()`：认证根跟随当前通道（`cas.setWfwMode(client.wfwMode)`），
+  wfw 通道走 `loginWithWfw`，直连/隧道走 `loginWithSso`。
+- `CasAuthApi.setWfwMode()`：切认证根时作废旧登录页参数（execution/lt/盐），避免跨模式串用。
+- `JwClient.warmWfwSession()`：改用 `_wfwPrefix` 拼地址，兼容新版网关的 `/http/<hash>` 前缀。
+- `probeLoggedIn()` 加 `_kHop` 标记：探测本身不再触发会话层自愈，避免递归。
+- 切通道后同步 `login.channel`，下次打开登录页显示的连接方式与实际一致。
+- 切换账号时清掉另一条通道的会话，避免旧账号会话被复用成串号。
+
+### 验证
+- `flutter analyze`：No issues found。
+- `flutter test test/wfw_url_heal_test.dart`：12/12 通过。
+- 模拟器 debug 包：启动进登录页正常，通道探测与登录表单无回归。
+- 真实跨环境（校园网 ↔ 移动数据）需真机复测：预期日志出现
+  「复用教务 WEBVPN/校园网直连通道的既有会话」而不是「登录已失效」。
+
+### 遗留
+- 仍可能出现两条通道会话同时过期的情况，此时走静默续期，失败才提示。
+
+## 2026-11-30 · Batch128：官方 WebVPN（wfw）通道跑通并正式化
+
+### 背景与结论
+- 之前多轮失败都发生在**校园网**环境：网关对教务路径一律 `302` 回裸 `jw.gdou.edu.cn`，不代理。
+- 切到电信流量后实测：同一 URL 返回 `200` + 统一身份认证页，网关**确实代理教务**。
+- 最终在校外（4G/5G）环境跑通：课表、成绩、考试、空教室全部 200，「我的」页学籍信息完整。
+
+### 关键修复（4 条）
+1. **手动逐跳跟随**：`CasAuth._doPrepare()` 的预检 GET 在官方通道下 `followRedirects:false`；
+   `JwClient` 新增 `_followHealed()`，`postData/getHtml` 同样逐跳跟随。
+   原因：Dart 自动跟随会丢掉中间响应的 `Set-Cookie`，而教务 `JSESSIONID` 正是在 `sso/jziotlogin?ticket=...` 这一跳下发。
+2. **相对 Referer 补绝对 URL**：`JwClient._absoluteReferer()`。原因：`Referer: /kbcx/...` 被网关 WAF 判 `403`。
+3. **官方通道跳过隧道白名单**：`appAccessProvider` 在 `wfwMode` 时直接放行，否则会误报「未开通公网通道」。
+4. **门户激活 → 教务换票**顺序：`activateWfwPortal()` 之后 `_mintJwTicket()`，网关按 realm 分开授权（`urlss_file` / `urlss_jw`）。
+
+### 学籍信息补全
+- `SessionNotifier.mergeStudent()`：任意一次课表拉取成功后，用返回的 `xsxx` 补全姓名/学号/班级/学院/年级。
+- `_completeLogin()` 解析基本信息页时增加姓名（`col_xm`）。
+- 原因：登录瞬间若数据接口失败，档案只有学号，之后不会自动回填。
+
+### 清理
+- 删除调试探针：`probeWfwRealms`、`probeWfwBinding`、`probeWfwManualFollow`、`diagnoseWfw`、`_probeGet`、`_applyResponseCookies`、`_bodyOf`、`_cookieNamesOf`、`_briefLocation` 及 `_kRawProbe` 标记。
+- 失败的 `loginWithWfw` 现在：`clearCookies()`（复位 wfw）→ 若探测到校园网则提示「已切回直连，请重新登录」。
+
+### 验证
+- `flutter analyze`：No issues found。
+- `flutter test test/wfw_url_heal_test.dart`：12/12 通过。
+- 模拟器（电信流量）：登录态探针已登录；`POST /kbcx/xskbcx_cxXsgrkb.html → 200`；学籍补全为真实姓名/学号；「我的」页院系/专业/年级/班级齐全。
+
+### 文档
+- 新增 `docs/wfw_official_channel_final.md`（完整证据链、四个根因、排错手册、发布前验证清单）。
+- 日志归档：`docs/logs/2026-11-30_wfw_campus_fail.log`、`docs/logs/2026-11-30_wfw_offcampus_success.log`。
+
+### 遗留
+- 官方通道目前为手动选择；可考虑校外自动首选 + 隧道兜底。
+- 校园网下官方通道不可用，已做自动回落提示，但不会自动重登。
+
 ## 2026-11-29 · Batch127：换成 16 帧标准动作素材
 
 ### 素材

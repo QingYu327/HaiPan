@@ -613,11 +613,13 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
     final gridH = sections * rowH;
     final dayW = (MediaQuery.sizeOf(context).width - leftW) / 7;
 
-    return SizedBox(
-      width: MediaQuery.sizeOf(context).width,
-      height: gridH,
-      child: Stack(
-        children: [
+    // 每分钟的「当前节次」刷新只重绘这一层，网格与课程卡不再整屏重绘
+    return RepaintBoundary(
+      child: SizedBox(
+        width: MediaQuery.sizeOf(context).width,
+        height: gridH,
+        child: Stack(
+          children: [
           // 节次号 + 网格线
           Row(
             children: [
@@ -725,7 +727,8 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
               stale: partnerStale,
               view: view,
             ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1287,19 +1290,39 @@ class _TodayOverview extends ConsumerStatefulWidget {
 class _TodayOverviewState extends ConsumerState<_TodayOverview> {
   bool _expanded = false;
   Timer? _ticker;
+  AppLifecycleListener? _lifecycle;
+  int _lastTickMinute = -1;
 
   @override
   void initState() {
     super.initState();
-    // 每 30 秒按系统时间重算一次，保证「上课中/还有 X 分钟下课」及时变化
+    _startTicker();
+    // 退到后台就停表，回到前台再校准一次：息屏期间不做无意义重建
+    _lifecycle = AppLifecycleListener(
+      onPause: () => _ticker?.cancel(),
+      onResume: _startTicker,
+    );
+  }
+
+  /// 每 30 秒按系统时间重算一次；同一分钟内、或页面不可见（被 Tab 切走）时不重建。
+  void _startTicker() {
+    _ticker?.cancel();
+    _lastTickMinute = DateTime.now().minute;
     _ticker = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (mounted) setState(() {});
+      if (!mounted) return;
+      // 身上 TickerMode 被关闭说明当前 Tab 不可见，跳过这次重建
+      if (!TickerMode.valuesOf(context).enabled) return;
+      final m = DateTime.now().minute;
+      if (m == _lastTickMinute) return;
+      _lastTickMinute = m;
+      setState(() {});
     });
   }
 
   @override
   void dispose() {
     _ticker?.cancel();
+    _lifecycle?.dispose();
     super.dispose();
   }
 

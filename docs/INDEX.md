@@ -2,7 +2,7 @@
 
 「海畔」的开发文档与知识库。开工前先读 `PROJECT_SUMMARY.md`，需要接口细节再按模块查；代码现状以 `PROJECT.md` 为准。
 
-当前基线：`1.0.3+4200`（2026-11-29）。
+当前基线：`1.0.4+4201`（2026-12-01）。
 
 ## 文档清单
 
@@ -12,12 +12,15 @@
 | [PROJECT_SUMMARY.md](PROJECT_SUMMARY.md) | 项目总结：架构、关键决策、实测经验、开发流程、环境约定 |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 技术架构：客户端分层、认证、隧道、缓存、小部件、后端 API、部署与发布 |
 | [LESSONS_LEARNED.md](LESSONS_LEARNED.md) | 经验教训：认证恢复、隧道、部署、小部件、数据口径、协作流程 |
-| [modification_log.md](modification_log.md) | 历次改动记录（Batch 制，最新在前，已到 Batch109） |
+| [modification_log.md](modification_log.md) | 历次改动记录（Batch 制，最新在前，已到 Batch129） |
 | [select_course_api.md](select_course_api.md) | 选课 / 抢课接口：课程列表、教学班、提交与 `flag` 语义 |
 | [empty_classroom_api.md](empty_classroom_api.md) | 空教室查询接口：请求参数、jqGrid 响应、分页 |
+| [wfw_official_channel_final.md](wfw_official_channel_final.md) | 官方 WebVPN（wfw）通道：校园网/校外差异、四个根因、正式实现、排错手册 |
+| [logs/](logs/) | 关键日志归档（wfw 失败样本 / 跑通样本） |
 | [release_notes_v1.0.1.md](release_notes_v1.0.1.md) | v1.0.1 用户向更新日志 |
 | [release_notes_v1.0.2.md](release_notes_v1.0.2.md) | v1.0.2 用户向更新日志 |
-| [release_notes_v1.0.3.md](release_notes_v1.0.3.md) | v1.0.3 发版准备稿（未发布） |
+| [release_notes_v1.0.3.md](release_notes_v1.0.3.md) | v1.0.3 用户向更新日志 |
+| [release_notes_v1.0.4.md](release_notes_v1.0.4.md) | v1.0.4 用户向更新日志 |
 | [api-handoff/](api-handoff/INDEX.md) | 教务接口移交与校准资料（权威契约 `api_docs.json`、GitHub 调研、抓包校准） |
 | [specs/](specs/INDEX.md) | 设计文档（2026-08-29 初版设计） |
 | [notes/](notes/INDEX.md) | 开发过程记录（抢课脚本 CDP 调试实录） |

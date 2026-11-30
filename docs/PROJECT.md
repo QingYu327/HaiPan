@@ -203,7 +203,7 @@ flowchart LR
 | 预热 | `JwClient.warmUp()` | 经代理 GET `/`，30s 内不重复，提前建好 TCP+TLS+WS |
 | 运行期兜底 | `JwClient` 拦截器 `onError` → `onConnectionError` | 连接错误时调用 `tunnel.adapt()` 后重试一次（`extra['tunnelRetry']` 防循环） |
 
-登录页 `_configureNetwork()`（`lib/ui/login/login_page.dart`）会在登录前调用 `tunnel.adapt()`，并把端口同时交给 `CasAuthApi.setProxyPort()`、`JwClient.setProxyPort()`、`WebViewProxy.set()`。
+登录页 `_applyChannel()`（`lib/ui/login/login_page.dart`）按用户选择的连接方式准备网络：直连先现场复核校内可达并清空代理；教务 WEBVPN 切 `CasAuthApi.setWfwMode(true)`；公网通道调用 `tunnel.adapt()` 并按需把端口交给 `CasAuthApi.setProxyPort()`、`JwClient.setProxyPort()`、`WebViewProxy.set()`。运行期的连接失败兜底仍由 `tunnel.adapt()` 处理。
 
 ### 4.2 原生统一身份认证流程
 
@@ -415,32 +415,26 @@ gh release upload "v1.0.2+<构建号>" "<新APK路径>" --repo QingYu327/HaiPan 
 
 ## 8. 已知问题与已放弃方案
 
-### 8.1 官方 WebVPN（wfw）通道：两段式已实测走完，仍不成立
+### 8.1 登录通道：三选一 + 跨网络会话复用（Batch128 / 129 定稿）
 
-代码中仍保留 wfw 能力（`JwClient.enableWfw()`、`CasAuthApi.useWfw()`、`loginWithWfw()`、`SsoLoginPage(wfw:true)`），但登录页**不再提供入口**。
+登录页由用户显式选择连接方式（`LoginChannel`），三条通道并行探测并显示实时延迟，未选择不能登录；选择写入 `login.channel`，下次默认沿用。
 
-| 证据（真机 / 模拟器 / 命令行，纯公网） | 结果 |
-|---|---|
-| `wfw.gdou.edu.cn/xtgl/dl_loginForward.html` 渲染统一认证页，提交账号密码 | 拿到票据，回跳 `wfw/https://jw.gdou.edu.cn/sso/jziotlogin`，返回的仍是登录页（`密码框=1`） |
-| 把表单 action 改到 jw 域前缀 | 白屏 |
-| 改到 authserver 域前缀 | 命令行复现 HTTP 401 |
-| 教务原路径（`/xtgl/`、`/kbcx/`）经 wfw 访问 | 200，但只渲染登录页，未建立教务子会话 |
-| 企业微信在同一公网环境 | 秒进教务，抓包只连 wfw、无 authserver 往返、无 jw 直连 |
+| 方式 | 会话 Cookie 域 | 说明 |
+|---|---|---|
+| 校园网直连 | `jw.gdou.edu.cn` | 校内最快；提交前用 `probeCampusNow()` 复核，已离开校园网会提示切换 |
+| 教务 WEBVPN | `wfw.gdou.edu.cn` | 学校官方网关，校外可直接使用；Batch128 起正式启用，登录失败自动重试 3 次 |
+| 公网通道 | `jw.gdou.edu.cn` | 自建隧道回校园网，仅白名单用户可用，需通过准入校验 |
 
-**此前结论**：wfw 网关只接受「已认证的会话」，CAS 票据与教务子会话在客户端无法打通。
+跨网络环境的关键行为：
 
-**Batch67 实测（命令行 Dart 脚本，真实账号 + 3 次企业微信验证码）**，完整跑通了两段式登录的**认证部分**：
+- 直连与 WEBVPN 的会话**分域保存、互不通用**。换网络后原通道会失效，但另一条通道此前的会话往往仍有效。
+- `SessionNotifier._recoverSession()` 按「当前通道 → 已回校园网则先切直连 → 另一条通道 → 静默续期」自愈；整条链失败才置为失效并提示续期。
+- `JwClient.switchToOtherChannelIfAlive()` 用独立 Dio（同一 CookieJar）探测另一条通道，命中才切换并持久化 `jw.wfw`，失败完全还原。
+- 登录时 `clearChannelCookies(wfw:)` 只清当前通道的旧会话，另一条通道保留供换网复用；主动退出登录仍全清。
+- 静默续期的认证根跟随当前通道（`CasAuthApi.setWfwMode(client.wfwMode)`），避免把 wfw 域 Cookie 写入 jw 域。
+- 切换账号时清掉另一条通道的会话，避免旧账号会话被复用成串号。
 
-1. `GET https://authserver.gdou.edu.cn/authserver/login?service=https%3A%2F%2Fwfw.gdou.edu.cn%2F` → 取盐 → POST 账号密码；
-2. `302 → /authserver/reAuthCheck/reAuthLoginView.do?isMultifactor=true&service=https%3A%2F%2Fwfw.gdou.edu.cn%2F`：**该账号每次登录都强制多因子**；发出企业微信码后 `reAuthSubmit.do` 返回 `{"code":"reAuth_success"}`；
-3. 第二段：`GET https://wfw.gdou.edu.cn/authserver/login?service=https%3A%2F%2Fjw.gdou.edu.cn%2Fsso%2Fjziotlogin` → 取第二套盐 → POST 账号密码 → 同样进入多因子，再发码并 `reAuth_success`。
-
-两条关键事实（本轮新确认）：
-
-- **认证接口必须走归一化地址** `https://wfw.gdou.edu.cn/authserver/...`。wfw 下发的 `JSESSIONID`/`route` 作用域是 `Path=/authserver`，带 `/https://authserver.gdou.edu.cn` 前缀的路径带不上 Cookie，会话每个请求都会重置（第三方仓库的 `normalizeWfwAuthUrl` 即为此）。
-- 两次 `reAuth_success` 之后，`/authserver/login?service=...`（直连与 wfw 代理都一样）**仍回到多因子页**，拿不到 wfw/教务票据；`wfw/https://jw.gdou.edu.cn/...` 也只把 `Location` 改写成裸 `jw.gdou.edu.cn`（校外不可达），套回 wfw 前缀则无限 302。
-
-**结论（Batch67 定稿）**：官方 wfw 通道在本校当前策略下**不可作为登录通道**。一次登录需要 2 次密码 + 2 次人工验证码，且票据仍不签发，比自建 NAS 隧道（1 次密码 + 1 次验证码）明显更差。NAS 隧道继续作为校外唯一通道；wfw 相关代码保留但不启用，不再投入验证。
+历史：Batch67 曾结论「wfw 不可作为登录通道」，原因是当时卡在两次密码 + 两次多因子后票据不签发；Batch128 在**校外**环境实测跑通（手动逐跳跟随 + 相对 Referer 补全 + 门户激活换票），结论已作废。
 
 ### 8.2 海大课表（同类项目）实现要点
 

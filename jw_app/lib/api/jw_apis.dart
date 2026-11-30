@@ -47,6 +47,57 @@ class TimetableApi {
       maxSection: maxSection,
     );
   }
+
+  /// 校历 / 周次：POST /kbcx/xskbcxZccx_cxZcByXnxq.html?gnmkdm=N2154
+  ///
+  /// 返回每周一条记录，第 1 周那条带开学日期（zrq，部分环境为 zcrq/rq/ksrq），
+  /// 数组长度即总周数。用它替换「9 月 1 日开学」的估算，周次换算才准。
+  Future<({DateTime? startDate, int totalWeeks})?> fetchCalendar(
+    Term term,
+  ) async {
+    try {
+      final resp = await client.postData(
+        '/kbcx/xskbcxZccx_cxZcByXnxq.html?gnmkdm=N2154',
+        {'xnm': term.xnm, 'xqm': term.xqm},
+        referer:
+            '/kbcx/xskbcxZccx_cxZcByXnxq.html?gnmkdm=N2154&layout=default',
+      );
+      final data = tryDecode(resp.data);
+      if (data is! List || data.isEmpty) return null;
+      DateTime? start;
+      for (final e in data) {
+        if (e is! Map) continue;
+        final m = Map<String, dynamic>.from(e);
+        final zs = '${m['zs'] ?? m['zsmc'] ?? ''}'.trim();
+        if (zs != '1') continue;
+        for (final k in const ['zrq', 'zcrq', 'rq', 'ksrq']) {
+          final d = _parseCalendarDate('${m[k] ?? ''}');
+          if (d != null) {
+            start = d;
+            break;
+          }
+        }
+        if (start != null) break;
+      }
+      AppLog.d('课表', '校历 ${term.shortLabel} 开学=$start 总周数=${data.length}');
+      return (startDate: start, totalWeeks: data.length);
+    } catch (e) {
+      // 校历只是校准用，失败不影响课表
+      AppLog.w('课表', '校历获取失败：$e');
+      return null;
+    }
+  }
+}
+
+/// 兼容 "2026-09-07" / "2026.9.7" / "2026/9/7" / "2026年9月7日"
+DateTime? _parseCalendarDate(String raw) {
+  final m = RegExp(r'(\d{4})\D+(\d{1,2})\D+(\d{1,2})').firstMatch(raw);
+  if (m == null) return null;
+  final y = int.parse(m.group(1)!);
+  final mo = int.parse(m.group(2)!);
+  final d = int.parse(m.group(3)!);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  return DateTime(y, mo, d);
 }
 
 /// 成绩：POST /cjcx/cjcx_cxDgXscj.html?doType=query → jqGrid JSON

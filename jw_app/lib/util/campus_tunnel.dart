@@ -52,7 +52,12 @@ class CampusTunnel {
   /// 本次自适应是否判定为「需要公网通道」。
   /// 校园网直连为 false —— 公网准入名单只对通道用户生效。
   bool _public = false;
-  bool get isPublicNetwork => _public || isRunning;
+
+  /// 是否走了学校官方 WebVPN（wfw）。它同样属于校外访问，
+  /// 必须计入公网判定，否则 wfw 用户会绕过 APP 准入白名单。
+  bool _wfw = false;
+
+  bool get isPublicNetwork => _public || isRunning || _wfw;
 
   /// 仅放行教务相关域名，和后端白名单保持一致。
   static const Map<String, Set<int>> _targets = {
@@ -68,11 +73,14 @@ class CampusTunnel {
   Future<bool> adapt(JwClient client, {String? xh, bool warm = true}) async {
     // 等客户端读完持久化的通道模式，避免刚启动时误建隧道
     await client.ready;
-    // 官方 WebVPN 通道下所有请求都走 wfw 反代，不需要本地隧道
+    // 官方 WebVPN 通道下所有请求都走 wfw 反代，不需要本地隧道；
+    // 但它仍是校外访问，公网准入校验照常生效。
     if (client.wfwMode) {
       _public = false;
+      _wfw = true;
       return false;
     }
+    _wfw = false;
     final known = (xh ?? '').trim();
     if (known.isNotEmpty) _fallbackXh = known;
     // 没有学号无法做设备认证，等登录页补录后再启用

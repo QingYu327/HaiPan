@@ -42,14 +42,32 @@ class LogPage extends StatefulWidget {
 class _LogPageState extends State<LogPage> {
   static const _fileCh = MethodChannel('cn.gdou.xiuhong/file');
   final _filter = TextEditingController();
+  final _scroll = ScrollController();
   String _level = 'ALL'; // ALL / E / W / D
-  String _tag = 'ALL'; // ALL / 具体模块
   List<_LogEntry> _entries = [];
+  bool _scrolled = false;
 
   @override
   void initState() {
     super.initState();
+    _scroll.addListener(_onScroll);
     _reload();
+  }
+
+  /// 只在跨越阈值时重建，避免滚动过程中反复 setState
+  void _onScroll() {
+    final down = _scroll.hasClients && _scroll.offset > 240;
+    if (down != _scrolled) setState(() => _scrolled = down);
+  }
+
+  /// 一键回到最新（日志倒序，最新在顶部）
+  void _toTop() {
+    if (!_scroll.hasClients) return;
+    _scroll.animateTo(
+      0,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+    );
   }
 
   void _reload() => setState(() => _entries = _parseEntries());
@@ -87,23 +105,26 @@ class _LogPageState extends State<LogPage> {
     return out;
   }
 
-  /// 按出现次数排序的模块名（用于细分筛选）
-  List<String> get _tags {
-    final count = <String, int>{};
-    for (final e in _entries) {
-      if (e.tag.isEmpty) continue;
-      count[e.tag] = (count[e.tag] ?? 0) + 1;
+  /// 各大类的条数：全部 / 错误 / 警告 / 调试
+  ({int all, int e, int w, int d}) get _counts {
+    var e = 0, w = 0, d = 0;
+    for (final x in _entries) {
+      switch (x.level) {
+        case 'E':
+          e++;
+        case 'W':
+          w++;
+        default:
+          d++;
+      }
     }
-    final tags = count.keys.toList()
-      ..sort((a, b) => count[b]!.compareTo(count[a]!));
-    return tags;
+    return (all: _entries.length, e: e, w: w, d: d);
   }
 
   List<_LogEntry> get _visible {
     final q = _filter.text.trim().toLowerCase();
     return _entries.where((e) {
       if (_level != 'ALL' && e.level != _level) return false;
-      if (_tag != 'ALL' && e.tag != _tag) return false;
       if (q.isNotEmpty &&
           !e.tag.toLowerCase().contains(q) &&
           !e.message.toLowerCase().contains(q)) {
@@ -111,18 +132,6 @@ class _LogPageState extends State<LogPage> {
       }
       return true;
     }).toList();
-  }
-
-  Widget _tagChip(String value, String label) {
-    return Padding(
-      padding: const EdgeInsets.only(right: InkSpacing.s),
-      child: ChoiceChip(
-        label: Text(label),
-        selected: _tag == value,
-        visualDensity: VisualDensity.compact,
-        onSelected: (_) => setState(() => _tag = value),
-      ),
-    );
   }
 
   Future<void> _copyText(String text, {String hint = '已复制到剪贴板'}) async {
@@ -160,7 +169,6 @@ class _LogPageState extends State<LogPage> {
     if (ok) {
       await AppLog.clear();
       _filter.clear();
-      _tag = 'ALL';
       _reload();
       if (mounted) showInkToast(context, '日志已清空');
     }
@@ -232,16 +240,33 @@ class _LogPageState extends State<LogPage> {
   @override
   void dispose() {
     _filter.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final visible = _visible;
-    final tags = _tags;
+    final counts = _counts;
     return InkPageScaffold(
       showBack: true,
       title: '运行日志',
+      fab: _scrolled
+          ? Padding(
+              // 右下角再往左收一点，避免和小胶囊导航/手势区贴边
+              padding: const EdgeInsets.only(right: 10),
+              child: FloatingActionButton.small(
+                tooltip: '回到最新',
+                heroTag: null,
+                onPressed: _toTop,
+                backgroundColor: context.ink.cardFill,
+                foregroundColor: context.scheme.onSurface,
+                elevation: 2,
+                child: const Icon(AppIcons.arrowUp, size: 20),
+              ),
+            )
+          : null,
+      fabLocation: FloatingActionButtonLocation.endFloat,
       actions: [
         IconButton(
           tooltip: '清空日志',
@@ -258,55 +283,42 @@ class _LogPageState extends State<LogPage> {
       body: Column(
         children: [
           const SizedBox(height: InkSpacing.xs),
-          // 级别分区：全部 / 错误 / 警告 / 调试
-          SizedBox(
-            width: double.infinity,
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: SegmentedButton<String>(
-                showSelectedIcon: false,
-                style: const ButtonStyle(
-                  visualDensity: VisualDensity.compact,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                segments: const [
-                  ButtonSegment(value: 'ALL', label: Text('全部')),
-                  ButtonSegment(
-                    value: 'E',
-                    label: Text('错误'),
-                    icon: Icon(AppIcons.error, size: 14),
-                  ),
-                  ButtonSegment(
-                    value: 'W',
-                    label: Text('警告'),
-                    icon: Icon(AppIcons.warning, size: 14),
-                  ),
-                  ButtonSegment(
-                    value: 'D',
-                    label: Text('调试'),
-                    icon: Icon(AppIcons.info, size: 14),
-                  ),
-                ],
-                selected: {_level},
-                onSelectionChanged: (sel) => setState(() => _level = sel.first),
+          // 级别分区：圆角卡片，一张卡一个级别（全部 / 错误 / 警告 / 调试）
+          Row(
+            children: [
+              _LevelCard(
+                label: '全部',
+                count: counts.all,
+                selected: _level == 'ALL',
+                tone: null,
+                onTap: () => setState(() => _level = 'ALL'),
               ),
-            ),
+              _LevelCard(
+                label: '错误',
+                count: counts.e,
+                selected: _level == 'E',
+                tone: InkTone.danger,
+                icon: AppIcons.error,
+                onTap: () => setState(() => _level = 'E'),
+              ),
+              _LevelCard(
+                label: '警告',
+                count: counts.w,
+                selected: _level == 'W',
+                tone: InkTone.warning,
+                icon: AppIcons.warning,
+                onTap: () => setState(() => _level = 'W'),
+              ),
+              _LevelCard(
+                label: '调试',
+                count: counts.d,
+                selected: _level == 'D',
+                tone: InkTone.info,
+                icon: AppIcons.info,
+                onTap: () => setState(() => _level = 'D'),
+              ),
+            ],
           ),
-          // 模块细分：按日志 tag 快速切换
-          if (tags.isNotEmpty) ...[
-            const SizedBox(height: InkSpacing.s),
-            SizedBox(
-              height: 38,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: EdgeInsets.zero,
-                children: [
-                  _tagChip('ALL', '全部模块'),
-                  for (final t in tags) _tagChip(t, t),
-                ],
-              ),
-            ),
-          ],
           const SizedBox(height: InkSpacing.s),
           TextField(
             controller: _filter,
@@ -330,9 +342,10 @@ class _LogPageState extends State<LogPage> {
                 : InkRefresh(
                     onRefresh: _refresh,
                     child: ListView.builder(
+                      controller: _scroll,
                       physics: const AlwaysScrollableScrollPhysics(),
                       padding: EdgeInsets.only(
-                        bottom: inkPagePadding(context).bottom,
+                        bottom: inkPagePadding(context).bottom + 56,
                       ),
                       itemCount: visible.length,
                       itemBuilder: (context, i) => _LogCard(
@@ -345,6 +358,99 @@ class _LogPageState extends State<LogPage> {
                   ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// 级别筛选卡：一张圆角卡片对应一个大类，选中时用该级别的语义色描边着色
+class _LevelCard extends StatelessWidget {
+  const _LevelCard({
+    required this.label,
+    required this.count,
+    required this.selected,
+    required this.onTap,
+    this.tone,
+    this.icon,
+  });
+
+  final String label;
+  final int count;
+  final bool selected;
+  final VoidCallback onTap;
+  final InkTone? tone;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = context.ink;
+    final accent = tone == null
+        ? context.scheme.primary
+        : inkToneColor(context, tone!);
+    // 文字按级别固定配色：错误红、警告黄（琥珀），调试/全部用正文色
+    final levelColor = switch (tone) {
+      InkTone.danger => ink.danger,
+      InkTone.warning => ink.warning,
+      _ => context.scheme.onSurface,
+    };
+    return Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 3),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(InkRadius.card),
+            onTap: onTap,
+            child: AnimatedContainer(
+              duration: InkMotion.fast,
+              curve: InkMotion.standard,
+              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+              decoration: BoxDecoration(
+                color: selected
+                    ? Color.alphaBlend(
+                        accent.withValues(alpha: 0.14), ink.cardFill)
+                    : ink.cardFill,
+                borderRadius: BorderRadius.circular(InkRadius.card),
+                border: Border.all(
+                  color: selected
+                      ? accent.withValues(alpha: 0.55)
+                      : ink.hairline,
+                  width: selected ? 1 : InkStroke.hairline,
+                ),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      if (icon != null) ...[
+                        Icon(icon, size: 13, color: levelColor),
+                        const SizedBox(width: 3),
+                      ],
+                      Text(
+                        label,
+                        style: context.tsCaption.copyWith(
+                          color: levelColor,
+                          fontWeight:
+                              selected ? FontWeight.w600 : FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '$count',
+                    style: context.tsBodyStrong.copyWith(
+                      fontSize: 17,
+                      color: levelColor,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

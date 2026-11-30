@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../api/update_api.dart';
 import '../../api/usage_api.dart';
@@ -11,6 +12,7 @@ import '../../providers/session_provider.dart';
 import '../../theme/ink_page_transition.dart';
 import '../../util/app_log.dart';
 import '../../util/notify_target.dart';
+import '../../util/startup_gate.dart';
 import '../../theme/ink_tokens.dart';
 import '../academic/academic_page.dart';
 import '../exam/exam_page.dart';
@@ -59,7 +61,10 @@ class _HomeShellState extends ConsumerState<HomeShell>
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _syncPage();
-      _checkUpdateOnLaunch();
+      // 公告与更新提示串行：先公告，再检查更新，避免两个弹窗叠在一起
+      StartupGate.run(_checkNoticeOnLaunch).then((_) {
+        if (mounted) StartupGate.run(_checkUpdateOnLaunch);
+      });
     });
   }
 
@@ -165,6 +170,39 @@ class _HomeShellState extends ConsumerState<HomeShell>
     } catch (e) {
       AppLog.d('更新', '启动检查更新跳过：$e');
     }
+  }
+
+  /// 启动后拉取云端公告：同一条公告（时间 + 内容）只弹一次。
+  Future<void> _checkNoticeOnLaunch() async {
+    final session = ref.read(sessionProvider);
+    final xh = session.student.xh.trim().isNotEmpty
+        ? session.student.xh.trim()
+        : session.savedUsername.trim();
+    if (xh.isEmpty) return;
+    await Future<void>.delayed(const Duration(seconds: 1));
+    // 首屏导入弹窗期间让路，避免两个弹层叠在一起
+    for (var i = 0; i < 20 && _importBusy; i++) {
+      if (!mounted) return;
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    final notice = await UsageTracker.fetchNotice(xh);
+    if (notice == null || !mounted) return;
+    final key = '${notice.at}:${notice.text.hashCode}';
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getString('notice.seen') == key) return;
+    if (!mounted) return;
+    AppLog.d('公告', '展示公告（${notice.text.length} 字）');
+    await showInkDialog(
+      context,
+      title: '公告',
+      message: notice.text,
+      confirmText: '我知道了',
+      showCancel: false,
+      messageAlign: TextAlign.start,
+      width: 300,
+    );
+    await prefs.setString('notice.seen', key);
+    AppLog.d('公告', '公告已读，不再重复展示');
   }
 
   /// 导入进度弹窗：延迟 400ms 再弹出，避免缓存命中时一闪而过。

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -16,10 +17,14 @@ import '../util/campus_tunnel.dart';
 import '../util/lesson_notifier.dart';
 import '../util/local_cache.dart';
 import '../util/term_utils.dart';
+import '../util/webview_proxy.dart';
 import 'data_providers.dart';
 import 'settings_provider.dart';
 
 enum SessionStatus { unknown, loggedIn, loggedOut }
+
+/// 静默续期结果：界面据此决定是直接恢复，还是回落到登录页补齐验证。
+enum RenewOutcome { success, needCaptcha, needMfa, noCredentials, failed }
 
 class SessionState {
   final SessionStatus status;
@@ -78,16 +83,10 @@ class SessionNotifier extends Notifier<SessionState> {
   SessionState build() {
     final client = ref.watch(jwClientProvider);
     client.onSessionExpired = () {
-      if (state.status != SessionStatus.loggedOut) {
-        // 会话失效：不弹回登录页，保留主页面仅置"暂留主页"标志，
-        // 并触发一次性提醒弹窗（用户在「我的」页自行重新登录）。
-        // 学籍与离线缓存保留，减少重登成本。
-        state = state.copyWith(
-          status: SessionStatus.loggedOut,
-          stayHome: true,
-        );
-        ref.read(sessionExpiredSignalProvider.notifier).state++;
-      }
+      if (state.status != SessionStatus.loggedIn) return;
+      // 业务请求撞到登录页时先在后台自愈（换通道 / 静默续期），
+      // 只有两条通道都失效才置为「暂留主页」并提示用户续期。
+      unawaited(_recoverAfterExpired());
     };
     ref.onDispose(() {
       client.onSessionExpired = null;
@@ -98,18 +97,136 @@ class SessionNotifier extends Notifier<SessionState> {
     return const SessionState();
   }
 
-  /// 每隔 5 分钟在已登录时刷新一次会话，尽量延续服务端活跃态
+  /// 每隔 5 分钟在已登录时刷新一次会话，尽量延续服务端活跃态。
+  /// 退到后台就停表（息屏不发请求），回前台再补一次。
   void _startHeartbeat() {
     _heartbeat?.cancel();
     _heartbeat = Timer.periodic(const Duration(minutes: 5), (_) => _tick());
+    _lifecycle?.dispose();
+    _lifecycle = AppLifecycleListener(
+      onPause: () => _heartbeat?.cancel(),
+      onResume: () {
+        _startHeartbeat();
+        unawaited(_tick());
+      },
+    );
   }
+
+  AppLifecycleListener? _lifecycle;
+
+  /// 会话恢复进行中的 Future：多个请求同时撞到登录页时只跑一次。
+  Future<bool>? _recovering;
 
   Future<void> _tick() async {
     if (state.status != SessionStatus.loggedIn) return;
     try {
-      await ref.read(jwClientProvider).probeLoggedIn();
+      final client = ref.read(jwClientProvider);
+      if (await client.probeLoggedIn()) return;
+      // 心跳发现会话失效：先自愈，避免用户回到 App 只看到续期弹窗
+      await _recoverAfterExpired();
     } catch (_) {
       // 网络波动忽略，不打断在线状态
+    }
+  }
+
+  /// 会话失效后的自愈入口：先尝试恢复，失败才提示用户续期。
+  Future<void> _recoverAfterExpired() async {
+    if (state.status != SessionStatus.loggedIn) return;
+    var ok = false;
+    try {
+      ok = await _recoverSession();
+    } catch (e) {
+      AppLog.w('会话', '会话自愈异常：$e');
+    }
+    if (ok) {
+      AppLog.d('会话', '会话已自动恢复，无需用户重新登录');
+      return;
+    }
+    if (state.status != SessionStatus.loggedIn) return;
+    AppLog.w('会话', '两条通道的会话都已失效，保留主页面并提示续期');
+    state = state.copyWith(
+      status: SessionStatus.loggedOut,
+      stayHome: true,
+    );
+    ref.read(sessionExpiredSignalProvider.notifier).state++;
+  }
+
+  /// 网络环境切换后的会话自愈。
+  ///
+  /// 校园网直连与教务 WEBVPN 的会话 Cookie 分别落在 jw / wfw 域，互不通用：
+  /// 用户从校内走到校外（或反过来）时，原通道的会话会失效，但另一条通道
+  /// 此前登录留下的会话往往仍然有效。因此按「当前通道 → 另一条通道 →
+  /// 静默续期」的顺序尝试，尽量避免直接弹「登录已失效」打断用户。
+  Future<bool> _recoverSession() {
+    final running = _recovering;
+    if (running != null) return running;
+    final f = _doRecoverSession();
+    _recovering = f;
+    return f.whenComplete(() {
+      if (identical(_recovering, f)) _recovering = null;
+    });
+  }
+
+  Future<bool> _doRecoverSession() async {
+    final client = ref.read(jwClientProvider);
+    final tunnel = ref.read(campusTunnelProvider);
+    final username = state.savedUsername;
+    try {
+      await tunnel.adapt(client, xh: username);
+    } catch (e) {
+      AppLog.w('会话', '恢复时通道自适应失败：$e');
+    }
+    try {
+      if (await client.probeLoggedIn()) return true;
+    } catch (e) {
+      AppLog.d('会话', '恢复探测异常：$e');
+    }
+    // 已经回到校园网却仍挂在官方通道：直连更快，先切回来再试
+    if (client.wfwMode) {
+      try {
+        if (await tunnel.probeCampusNow()) {
+          await client.disableWfw();
+          client.clearProxy();
+          await WebViewProxy.clear();
+          if (await client.probeLoggedIn()) {
+            await _syncLoginChannel();
+            _invalidateData();
+            AppLog.d('会话', '已回到校园网，会话改走直连');
+            return true;
+          }
+        }
+      } catch (e) {
+        AppLog.w('会话', '会话切回直连失败：$e');
+      }
+    }
+    // 另一条通道可能仍持有有效会话（跨网络环境最主要的一种恢复）
+    try {
+      if (await client.switchToOtherChannelIfAlive()) {
+        await WebViewProxy.clear();
+        await _syncLoginChannel();
+        _invalidateData();
+        AppLog.d('会话', '已复用另一条通道的会话，保持在线');
+        return true;
+      }
+    } catch (e) {
+      AppLog.w('会话', '另一条通道会话探测失败：$e');
+    }
+    // 两条通道都失效：用已保存的账号密码静默续期
+    return _tryAutoRelogin(username);
+  }
+
+  /// 通道变化后同步登录页记住的连接方式，避免下次打开登录页显示的通道与实际不符。
+  Future<void> _syncLoginChannel() async {
+    final client = ref.read(jwClientProvider);
+    final tunnel = ref.read(campusTunnelProvider);
+    final name = client.wfwMode
+        ? 'wfw'
+        : (tunnel.isRunning ? 'tunnel' : 'direct');
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('login.channel', name);
+    } catch (_) {
+      // 同步失败不影响会话
     }
   }
 
@@ -158,7 +275,7 @@ class SessionNotifier extends Notifier<SessionState> {
     }
     try {
       final ok = await ref.read(jwClientProvider).probeLoggedIn();
-      if (ok) {
+      if (ok || await ref.read(jwClientProvider).switchToOtherChannelIfAlive()) {
         AppLog.d('会话', '在线会话可用（无本地学籍缓存）');
         LessonNotifier.setSessionActive(true);
         state = SessionState(
@@ -182,62 +299,104 @@ class SessionNotifier extends Notifier<SessionState> {
   /// 成功保持无感；失败且当前仍在主页时置为「暂留主页」并触发续期提示；
   /// 网络异常按离线模式继续，不打扰用户。
   Future<void> _probeInBackground(String username) async {
+    final client = ref.read(jwClientProvider);
     try {
-      await ref
-          .read(campusTunnelProvider)
-          .adapt(ref.read(jwClientProvider), xh: username);
+      await ref.read(campusTunnelProvider).adapt(client, xh: username);
     } catch (e) {
       AppLog.w('通道', '后台通道自适应失败：$e');
     }
     try {
-      final ok = await ref.read(jwClientProvider).probeLoggedIn();
-      if (ok) {
+      if (await client.probeLoggedIn()) {
         AppLog.d('会话', '后台握手成功，保持在线');
         return;
       }
-      await ref.read(jwClientProvider).clearCookies();
-      if (await _tryAutoRelogin(username)) return;
-      if (state.status == SessionStatus.loggedIn) {
-        AppLog.w('会话', '后台握手失败，保留主页面并提示续期');
-        state = state.copyWith(
-          status: SessionStatus.loggedOut,
-          stayHome: true,
-        );
-        ref.read(sessionExpiredSignalProvider.notifier).state++;
-      }
     } catch (e) {
+      // 网络异常（例如刚离开校园网、通道尚未就绪）：按离线模式继续，不打扰
       AppLog.w('会话', '后台握手异常，按离线模式继续：$e');
+      return;
+    }
+    // 会话失效：先换通道 / 静默续期自愈，都失败才提示。
+    // 这里不能清 Cookie：另一条通道的会话在换回原网络后往往还能用。
+    if (await _recoverSession()) {
+      AppLog.d('会话', '后台握手失败，但会话已自动恢复');
+      return;
+    }
+    if (state.status == SessionStatus.loggedIn) {
+      AppLog.w('会话', '两条通道都无法恢复，保留主页面并提示续期');
+      state = state.copyWith(
+        status: SessionStatus.loggedOut,
+        stayHome: true,
+      );
+      ref.read(sessionExpiredSignalProvider.notifier).state++;
     }
   }
 
   /// 新版统一身份认证：WebView 登录后把 jw 域 Cookie 注入 Dio 会话。
   Future<void> loginWithSso(Map<String, String> cookies) async {
+    final sw = Stopwatch()..start();
     AppLog.d('会话', '统一身份认证回填 Cookie：${cookies.length} 个');
     final client = ref.read(jwClientProvider);
-    await client.clearCookies();
+    // 只清直连通道的旧会话：官方通道的会话留着，换网络环境时可以直接复用
+    await client.disableWfw();
+    await client.clearChannelCookies(wfw: false);
     await client.saveCookies(cookies);
     final ok = await client.probeLoggedIn();
     if (!ok) {
-      await client.clearCookies();
+      await client.clearChannelCookies(wfw: false);
+      AppLog.feature('登录', ok: false, ms: sw.elapsedMilliseconds, detail: '统一身份认证');
       throw AuthException('统一身份认证未建立会话，请重试');
     }
-    AppLog.d('会话', '统一身份认证登录成功');
+    AppLog.feature('登录', ok: true, ms: sw.elapsedMilliseconds, detail: '统一身份认证');
     await _completeLogin(state.savedUsername);
   }
 
   /// 官方通道（学校 WebVPN / wfw）登录：Cookie 落在 wfw 域，
   /// 之后所有教务请求自动改走 `wfw.gdou.edu.cn/https://jw.gdou.edu.cn`。
   Future<void> loginWithWfw(Map<String, String> cookies) async {
+    final sw = Stopwatch()..start();
     AppLog.d('会话', '官方通道回填 Cookie：${cookies.length} 个');
     final client = ref.read(jwClientProvider);
-    await client.enableWfw(cookies);
-    final ok = await client.probeLoggedIn();
-    if (!ok) {
-      await client.clearCookies();
-      throw AuthException('官方通道未建立教务会话，请重试');
+    // 只清官方通道的旧会话，保留直连会话以便换网络环境后复用
+    await client.clearChannelCookies(wfw: true);
+    // 网关偶发 502 / 教务子会话未建立：短暂重试两次再判失败。
+    // 多因子登录时重试尤其重要——失败就意味着用户要重新发一条短信验证码。
+    for (var attempt = 0; attempt < 3; attempt++) {
+      await client.enableWfw(cookies);
+      // 先跟随一次网关跳转建立教务子会话，再判定登录态
+      await client.warmWfwSession();
+      if (await client.probeLoggedIn()) {
+        // 记录一次端到端耗时，用于对比自建隧道，判断官方通道是否值得长期启用
+        AppLog.feature(
+          '登录',
+          ok: true,
+          ms: sw.elapsedMilliseconds,
+          detail: attempt == 0 ? '官方通道' : '官方通道（重试 ${attempt + 1} 次）',
+        );
+        await _completeLogin(state.savedUsername);
+        return;
+      }
+      if (attempt < 2) {
+        AppLog.w(
+          '会话',
+          '官方通道未建立教务会话，${(attempt + 1) * 2}s 后重试（第 ${attempt + 1} 次）',
+        );
+        await Future<void>.delayed(Duration(seconds: (attempt + 1) * 2));
+      }
     }
-    AppLog.d('会话', '官方通道登录成功');
-    await _completeLogin(state.savedUsername);
+    // 只清官方通道的失效会话并回落到直连，直连通道的会话保留
+    await client.clearChannelCookies(wfw: true);
+    await client.disableWfw();
+    AppLog.feature(
+      '登录',
+      ok: false,
+      ms: sw.elapsedMilliseconds,
+      detail: '官方通道未建立教务会话',
+    );
+    // 校园网下网关不代理教务（302 回裸域），此时已自动回落直连
+    if (await ref.read(campusTunnelProvider).probeCampusNow()) {
+      throw AuthException('检测到校园网，已切回直连，请重新登录');
+    }
+    throw AuthException('官方通道未建立教务会话，请重试');
   }
 
   /// 是否允许下次冷启动时静默打开认证页续期（主动退出后为 false）。
@@ -261,41 +420,67 @@ class SessionNotifier extends Notifier<SessionState> {
   /// 用本机加密凭据静默重新登录（仅在「自动登录」开关开启且未主动退出时）。
   /// 需要验证码或多因子认证时放弃，交由用户手动完成。
   Future<bool> _tryAutoRelogin(String username) async {
-    if (!ref.read(settingsProvider).autoLogin) return false;
     if (!await canSilentSso()) return false;
-    final cred = await AutoLoginVault.read();
-    if (cred == null) return false;
     if (await autoLoginRecentlyFailed()) return false;
+    final outcome = await _silentLogin(username);
+    return outcome == RenewOutcome.success;
+  }
+
+  /// 用户点「立即续期」时的静默续期：不弹登录页，直接后台提交账号密码。
+  /// 需要验证码 / 多因子 / 无凭据时返回对应结果，由界面回落到登录页补齐。
+  Future<RenewOutcome> renewSilently() => _silentLogin(state.savedUsername);
+
+  /// 真正的静默登录：建通道 → 预检验证码 → 提交密码 → 注入 Cookie 完成登录。
+  Future<RenewOutcome> _silentLogin(String fallbackUser) async {
+    if (!ref.read(settingsProvider).autoLogin) return RenewOutcome.noCredentials;
+    final cred = await AutoLoginVault.read();
+    if (cred == null) return RenewOutcome.noCredentials;
+    final prefs = await SharedPreferences.getInstance();
+    final user = cred.username.isNotEmpty ? cred.username : fallbackUser;
     final sw = Stopwatch()..start();
     try {
-      final user = cred.username.isNotEmpty ? cred.username : username;
-      await ref
-          .read(campusTunnelProvider)
-          .adapt(ref.read(jwClientProvider), xh: user);
+      final client = ref.read(jwClientProvider);
+      final tunnel = ref.read(campusTunnelProvider);
+      final used = await tunnel.adapt(client, xh: user);
       final cas = ref.read(casAuthProvider);
+      // 认证根必须与当前通道一致：官方通道用 wfw 域，直连/隧道用裸 authserver。
+      // 否则会拿 wfw 域的 Cookie 去建直连会话，续期完仍然判为未登录。
+      cas.setWfwMode(client.wfwMode);
+      if (client.wfwMode) {
+        cas.setProxyPort(null);
+      } else if (used && tunnel.port != null) {
+        cas.setProxyPort(tunnel.port, force: true);
+      }
       if (!cas.prepared) await cas.prepare();
       if (await cas.checkNeedCaptcha(user)) {
-        AppLog.w('会话', '自动登录需要验证码，转为手动登录');
-        return false;
+        AppLog.w('会话', '静默登录需要验证码，转为手动登录');
+        AppLog.feature('登录', ok: false, ms: sw.elapsedMilliseconds, detail: '静默登录需验证码');
+        await prefs.setInt(_kAutoFail, DateTime.now().millisecondsSinceEpoch);
+        return RenewOutcome.needCaptcha;
       }
       final cookies = await cas.login(
         username: user,
         password: cred.password,
         captcha: '',
       );
-      await loginWithSso(cookies);
-      AppLog.d('会话', '自动登录成功 ${sw.elapsedMilliseconds}ms');
-      final prefs = await SharedPreferences.getInstance();
+      if (client.wfwMode) {
+        await loginWithWfw(cookies);
+      } else {
+        await loginWithSso(cookies);
+      }
+      AppLog.d('会话', '静默登录成功 ${sw.elapsedMilliseconds}ms');
       await prefs.remove(_kAutoFail);
-      return true;
+      return RenewOutcome.success;
     } on MfaRequiredException {
-      AppLog.w('会话', '自动登录需要多因子验证，转为手动登录');
-      return false;
-    } catch (e) {
-      AppLog.w('会话', '自动登录失败：$e');
-      final prefs = await SharedPreferences.getInstance();
+      AppLog.w('会话', '静默登录需要多因子验证，转为手动登录');
+      AppLog.feature('登录', ok: false, ms: sw.elapsedMilliseconds, detail: '静默登录需多因子');
       await prefs.setInt(_kAutoFail, DateTime.now().millisecondsSinceEpoch);
-      return false;
+      return RenewOutcome.needMfa;
+    } catch (e) {
+      AppLog.w('会话', '静默登录失败：$e');
+      AppLog.feature('登录', ok: false, ms: sw.elapsedMilliseconds, detail: '静默登录 $e');
+      await prefs.setInt(_kAutoFail, DateTime.now().millisecondsSinceEpoch);
+      return RenewOutcome.failed;
     }
   }
 
@@ -332,8 +517,13 @@ class SessionNotifier extends Notifier<SessionState> {
         final sex = mb?.group(1)?.trim() ?? '';
         final xb = sex.contains('男') ? '1' : (sex.contains('女') ? '2' : '');
         final jgmc = college.contains('学院') ? college : '';
-        if (jgmc.isNotEmpty || xb.isNotEmpty) {
-          student = student.merge(StudentInfo(jgmc: jgmc, xb: xb));
+        // 姓名同在基本信息页（课表接口失败时靠这里兜底）
+        final mn = RegExp(
+          r'id="col_xm[^"]*"[\s\S]*?<p[^>]*>\s*(?:<[^>]+>\s*)?([^<]+?)\s*</p>',
+        ).firstMatch(html);
+        final xm = mn?.group(1)?.trim() ?? '';
+        if (jgmc.isNotEmpty || xb.isNotEmpty || xm.isNotEmpty) {
+          student = student.merge(StudentInfo(xm: xm, jgmc: jgmc, xb: xb));
         }
       } catch (_) {
         // 学院/性别补全失败不阻塞登录
@@ -347,6 +537,9 @@ class SessionNotifier extends Notifier<SessionState> {
       AppLog.w('会话', '切换账号 $prevUser → $effectiveUser，清理本地缓存');
       await LocalCache.clearData();
       await LessonNotifier.setSessionActive(false);
+      // 另一条通道里可能还留着上一账号的会话，清掉，避免换网络时被复用成串号
+      final client = ref.read(jwClientProvider);
+      await client.clearChannelCookies(wfw: !client.wfwMode);
     }
     await prefs.setString(_kStudent, jsonEncode(student.toJson()));
     await prefs.setString(_kUsername, effectiveUser);
@@ -354,9 +547,6 @@ class SessionNotifier extends Notifier<SessionState> {
     await prefs.setBool(_kAutoSso, true);
     await prefs.setBool(_kLoggedOut, false);
     LessonNotifier.setSessionActive(true);
-    // 学业页随会话重建，不能直接 invalidate（会触发循环依赖）；
-    // 清掉它的离线缓存，避免沿用游客态缓存的空结果
-    await LocalCache.removeWhere((k) => k.startsWith('cache_academic'));
     _invalidateData();
     state = SessionState(
       status: SessionStatus.loggedIn,
@@ -367,6 +557,44 @@ class SessionNotifier extends Notifier<SessionState> {
     );
     // 登录后匿名上报一次学号（用于统计使用人数，失败静默）
     UsageTracker.reportLogin(effectiveUser);
+    // 顺手校准开学日：登录后即使没进课表页，也能算准当前周次
+    unawaited(_syncSemesterStart());
+  }
+
+  /// 用课表返回的学籍信息补全本地档案。
+  ///
+  /// 登录时若教务数据接口失败（例如官方通道刚建立），姓名/学号会缺失，
+  /// 之后任意一次课表拉取成功后都应把档案补上，而不是等下次重新登录。
+  Future<void> mergeStudent(StudentInfo info) async {
+    if (state.status != SessionStatus.loggedIn) return;
+    final merged = state.student.merge(info);
+    final same = merged.xh == state.student.xh &&
+        merged.xm == state.student.xm &&
+        merged.bjmc == state.student.bjmc &&
+        merged.zymc == state.student.zymc &&
+        merged.jgmc == state.student.jgmc &&
+        merged.njmc == state.student.njmc &&
+        merged.xb == state.student.xb &&
+        merged.xnmc == state.student.xnmc;
+    if (same) return;
+    state = state.copyWith(student: merged);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kStudent, jsonEncode(merged.toJson()));
+    AppLog.d('会话', '学籍信息已补全：${merged.xm} ${merged.xh}'.trim());
+  }
+
+  /// 拉一次教务校历，取第 1 周日期作为开学日并落盘（失败静默）
+  Future<void> _syncSemesterStart() async {
+    try {
+      final term = TermUtils.currentTerm();
+      final cal = await ref.read(timetableApiProvider).fetchCalendar(term);
+      final start = cal?.startDate;
+      if (start == null) return;
+      await TermUtils.saveStart(term, start);
+      AppLog.d('会话', '开学日校准为 $start');
+    } catch (e) {
+      AppLog.w('会话', '开学日校准失败：$e');
+    }
   }
 
   /// 游客模式：不登录直接进入浏览（离线缓存可看）

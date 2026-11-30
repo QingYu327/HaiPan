@@ -2,6 +2,8 @@
 /// 学期码约定（来自接口移交包实测）：xqm=3 第一学期(秋)，xqm=12 第二学期(春)
 library;
 
+import 'package:shared_preferences/shared_preferences.dart';
+
 class Term {
   final String xnm; // 学年，如 2025
   final String xqm; // 学期码：3 / 12
@@ -70,12 +72,51 @@ class TermUtils {
   /// 用户自定义的当前学期开学日（设置里可改，用于校准周数）
   static DateTime? semesterStartOverride;
 
+  /// 从教务「校历/周次」接口同步到的各学期开学日（key: xnm_xqm）
+  static final Map<String, DateTime> _termStarts = {};
+
+  static const String _kTermStartPrefix = 'term_start_';
+
+  static String _keyOf(Term term) => '${term.xnm}_${term.xqm}';
+
+  static String _fmtDate(DateTime d) {
+    String pad(int n) => n.toString().padLeft(2, '0');
+    return '${d.year}-${pad(d.month)}-${pad(d.day)}';
+  }
+
+  /// 教务同步到的开学日（不含用户手动指定）
+  static DateTime? syncedStart(Term term) => _termStarts[_keyOf(term)];
+
+  /// 该学期实际使用的开学日：用户自定义 > 教务校历
+  static DateTime? startOf(Term term) =>
+      semesterStartOverride ?? _termStarts[_keyOf(term)];
+
+  /// 记录并持久化教务同步到的开学日
+  static Future<void> saveStart(Term term, DateTime d) async {
+    final day = DateTime(d.year, d.month, d.day);
+    _termStarts[_keyOf(term)] = day;
+    final p = await SharedPreferences.getInstance();
+    await p.setString('$_kTermStartPrefix${_keyOf(term)}', _fmtDate(day));
+  }
+
+  /// 启动时把本地缓存的开学日读回内存（无网络也能算准周次）
+  static Future<void> loadStarts() async {
+    final p = await SharedPreferences.getInstance();
+    for (final k in p.getKeys()) {
+      if (!k.startsWith(_kTermStartPrefix)) continue;
+      final parts = k.substring(_kTermStartPrefix.length).split('_');
+      if (parts.length != 2) continue;
+      final d = DateTime.tryParse(p.getString(k) ?? '');
+      if (d != null) _termStarts['${parts[0]}_${parts[1]}'] = d;
+    }
+  }
+
   /// 某学期第 [week] 周的周一日期（用于课表星期栏显示日期对照），
   /// 非当前学期或开学日未知时返回 null
   static DateTime? weekStartDate(Term term, int week) {
     if (term != currentTerm()) return null;
     final y = int.parse(term.xnm);
-    final start = semesterStartOverride ??
+    final start = startOf(term) ??
         (term.xqm == '3' ? DateTime(y, 9, 1) : DateTime(y + 1, 3, 1));
     return start.add(Duration(days: (week - 1) * 7));
   }
@@ -84,8 +125,9 @@ class TermUtils {
   static int? estimatedCurrentWeek(Term term) {
     if (term != currentTerm()) return null;
     final y = int.parse(term.xnm);
-    // 秋季 9 月 1 日 / 春季 3 月 1 日开学（近似）；用户可自定义
-    final start = semesterStartOverride ??
+    // 优先用教务校历同步到的开学日；用户手动改过则以手动值为准。
+    // 两者都没有时才回退到 9 月 1 日 / 3 月 1 日的近似值。
+    final start = startOf(term) ??
         (term.xqm == '3' ? DateTime(y, 9, 1) : DateTime(y + 1, 3, 1));
     final w = DateTime.now().difference(start).inDays ~/ 7 + 1;
     return (w >= 1 && w <= 25) ? w : null;

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../../theme/ink_tokens.dart';
-import '../../util/app_log.dart';
 import 'ink_panel.dart';
 
 /// 一个底部导航项。
@@ -133,7 +132,6 @@ class InkAppShellState extends State<InkAppShell>
       _visited.add(index);
     });
     widget.onChanged?.call(index);
-    AppLog.d('导航', '切换到「${widget.items[index].label}」');
     _tabAnim.forward(from: 0);
   }
 

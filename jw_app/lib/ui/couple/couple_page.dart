@@ -140,10 +140,17 @@ class _CouplePageState extends ConsumerState<CouplePage> {
       return;
     }
     setState(() => _busy = true);
+    final sw = Stopwatch()..start();
     try {
       final timetable = await ref.read(timetableProvider.future);
       final mine = coupleCoursesOf(timetable.courses);
       final code = await CoupleApi.createCode(_xh, mine);
+      AppLog.feature(
+        '情侣配对',
+        ok: true,
+        ms: sw.elapsedMilliseconds,
+        detail: '发起配对码 ${mine.length} 门课',
+      );
       if (!mounted) return;
       setState(() {
         _code = code;
@@ -153,9 +160,10 @@ class _CouplePageState extends ConsumerState<CouplePage> {
       _startPairPoll();
       await _showCodeDialog(code);
     } on CoupleException catch (e) {
+      AppLog.feature('情侣配对', ok: false, ms: sw.elapsedMilliseconds, detail: e.message);
       if (mounted) showInkToast(context, e.message, error: true);
     } catch (e) {
-      AppLog.e('情侣课表', '发起局域网配对失败：$e');
+      AppLog.feature('情侣配对', ok: false, ms: sw.elapsedMilliseconds, detail: '$e');
       if (mounted) showInkToast(context, '发起失败，请检查网络后重试', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -204,6 +212,20 @@ class _CouplePageState extends ConsumerState<CouplePage> {
     });
   }
 
+  /// 取消配对：停止轮询与倒计时，并通知服务端作废配对码。
+  /// 之前只能退出页面才能停止配对服务，这里给一个显式出口。
+  Future<void> _cancelPairing() async {
+    _pairPoll?.cancel();
+    _codeTimer?.cancel();
+    unawaited(CoupleApi.cancelPairing());
+    if (!mounted) return;
+    setState(() {
+      _code = null;
+      _codeLeft = 0;
+    });
+    showInkToast(context, '已取消配对');
+  }
+
   Future<void> _showCodeDialog(String code) async {
     _codeDialogOpen = true;
     try {
@@ -234,8 +256,11 @@ class _CouplePageState extends ConsumerState<CouplePage> {
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('关闭'),
+              onPressed: () {
+                Navigator.pop(ctx);
+                _cancelPairing();
+              },
+              child: const Text('取消配对'),
             ),
             FilledButton(
               onPressed: () async {
@@ -265,10 +290,17 @@ class _CouplePageState extends ConsumerState<CouplePage> {
     }
     if (_busy) return;
     setState(() => _busy = true);
+    final sw = Stopwatch()..start();
     try {
       final timetable = await ref.read(timetableProvider.future);
       final mine = coupleCoursesOf(timetable.courses);
       await CoupleApi.bind(_xh, code, mine);
+      AppLog.feature(
+        '情侣配对',
+        ok: true,
+        ms: sw.elapsedMilliseconds,
+        detail: '加入配对码 ${mine.length} 门课',
+      );
       _codeCtrl.clear();
       if (!mounted) return;
       showInkToast(context, '配对成功');
@@ -277,9 +309,10 @@ class _CouplePageState extends ConsumerState<CouplePage> {
       setState(() => _busy = false);
       await _refresh();
     } on CoupleException catch (e) {
+      AppLog.feature('情侣配对', ok: false, ms: sw.elapsedMilliseconds, detail: e.message);
       if (mounted) showInkToast(context, e.message, error: true);
     } catch (e) {
-      AppLog.e('情侣课表', '加入局域网配对失败：$e');
+      AppLog.feature('情侣配对', ok: false, ms: sw.elapsedMilliseconds, detail: '$e');
       if (mounted) showInkToast(context, '加入失败，请确认双方在同一网络', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);

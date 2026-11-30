@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/couple_api.dart';
 import '../api/jw_apis.dart';
+import '../api/jw_client.dart';
 import '../api/usage_api.dart';
 import '../models/couple_models.dart';
 import '../models/models.dart';
@@ -62,10 +63,44 @@ class TimetableNotifier extends AsyncNotifier<Timetable> {
   }
 
   Future<Timetable> _fetch(Term term, String key) async {
-    final t = await ref.read(timetableApiProvider).fetch(term);
+    final sw = Stopwatch()..start();
+    final Timetable t;
+    try {
+      t = await ref.read(timetableApiProvider).fetch(term);
+    } catch (e) {
+      AppLog.feature(
+        '课表加载',
+        ok: false,
+        ms: sw.elapsedMilliseconds,
+        detail: '${term.shortLabel} $e',
+      );
+      rethrow;
+    }
     await LocalCache.write(key, jsonEncode(t.toJson()));
-    AppLog.d('课表', '${term.shortLabel} 在线拉取成功 ${t.courses.length} 门');
+    AppLog.feature(
+      '课表加载',
+      ok: true,
+      ms: sw.elapsedMilliseconds,
+      detail: '${term.shortLabel} ${t.courses.length} 门',
+    );
+    // 课表自带学籍信息：登录时没取到的姓名/学号，在这里补全
+    unawaited(ref.read(sessionProvider.notifier).mergeStudent(t.student));
+    // 开学日随课表一起校准（成功后落盘，之后离线也能算准当前周）
+    unawaited(_syncCalendar(term));
     return t;
+  }
+
+  /// 拉取教务校历，取第 1 周日期作为开学日；失败静默，保留原估算值。
+  Future<void> _syncCalendar(Term term) async {
+    try {
+      final cal = await ref.read(timetableApiProvider).fetchCalendar(term);
+      final start = cal?.startDate;
+      if (start == null) return;
+      await TermUtils.saveStart(term, start);
+      AppLog.d('课表', '${term.shortLabel} 开学日校准为 $start');
+    } catch (e) {
+      AppLog.w('课表', '开学日校准失败：$e');
+    }
   }
 
   /// 后台静默刷新：成功才替换页面数据，失败保留缓存
@@ -147,9 +182,26 @@ class GradesNotifier extends AsyncNotifier<(List<Grade>, GradeSummary)> {
   }
 
   Future<(List<Grade>, GradeSummary)> _fetch(Term term, String key) async {
-    final list = await ref.read(gradeApiProvider).fetch(term);
+    final sw = Stopwatch()..start();
+    final List<Grade> list;
+    try {
+      list = await ref.read(gradeApiProvider).fetch(term);
+    } catch (e) {
+      AppLog.feature(
+        '成绩加载',
+        ok: false,
+        ms: sw.elapsedMilliseconds,
+        detail: '${term.shortLabel} $e',
+      );
+      rethrow;
+    }
     await LocalCache.write(key, jsonEncode([for (final g in list) g.toJson()]));
-    AppLog.d('成绩', '${term.shortLabel} 在线拉取成功 ${list.length} 条');
+    AppLog.feature(
+      '成绩加载',
+      ok: true,
+      ms: sw.elapsedMilliseconds,
+      detail: '${term.shortLabel} ${list.length} 条',
+    );
     return (list, GradeSummary.of(list));
   }
 
@@ -218,10 +270,27 @@ class ExamsNotifier extends AsyncNotifier<List<Exam>> {
   }
 
   Future<List<Exam>> _fetch(Term term, String key) async {
-    final list = await ref.read(examApiProvider).fetch(term);
+    final sw = Stopwatch()..start();
+    final List<Exam> list;
+    try {
+      list = await ref.read(examApiProvider).fetch(term);
+    } catch (e) {
+      AppLog.feature(
+        '考试加载',
+        ok: false,
+        ms: sw.elapsedMilliseconds,
+        detail: '${term.shortLabel} $e',
+      );
+      rethrow;
+    }
     list.sort((a, b) => a.kssj.compareTo(b.kssj));
     await LocalCache.write(key, jsonEncode([for (final e in list) e.toJson()]));
-    AppLog.d('考试', '${term.shortLabel} 在线拉取成功 ${list.length} 场');
+    AppLog.feature(
+      '考试加载',
+      ok: true,
+      ms: sw.elapsedMilliseconds,
+      detail: '${term.shortLabel} ${list.length} 场',
+    );
     return list;
   }
 
@@ -298,6 +367,19 @@ class AcademicNotifier extends Notifier<AsyncValue<AcademicData>> {
     } catch (_) {
       // 缓存损坏则忽略，走在线拉取
     }
+    // 学业数据一学期才变动几次：未登录 / 游客态直接展示离线缓存，
+    // 不再发注定失败的在线请求；没有缓存才交给页面显示未登录空态。
+    final loggedIn =
+        ref.read(sessionProvider).status == SessionStatus.loggedIn;
+    if (!loggedIn) {
+      if (!hasCache) {
+        state = AsyncValue.error(
+          StateError('未登录且无本地缓存'),
+          StackTrace.current,
+        );
+      }
+      return;
+    }
     // 2) 缓存仍新鲜则跳过自动刷新（手动下拉/重试始终强制在线）
     // 学业需串行/多路拉取全部计划，公网高延迟下成本最高；口径变化很慢，
     // 因此自动刷新窗口放宽到 30 分钟，手动刷新仍立即走在线。
@@ -315,15 +397,26 @@ class AcademicNotifier extends Notifier<AsyncValue<AcademicData>> {
   }
 
   Future<void> _refreshOnline(Term term, String xh, String key) async {
+    final sw = Stopwatch()..start();
     try {
       final d = await ref.read(academicApiProvider).fetch(xh, term);
       await LocalCache.write(key, _academicEncode(d));
-      AppLog.d('学业', '${term.shortLabel} 在线刷新成功 ${d.overview.planCourses} 门');
+      AppLog.feature(
+        '学业加载',
+        ok: true,
+        ms: sw.elapsedMilliseconds,
+        detail: '${term.shortLabel} ${d.overview.planCourses} 门',
+      );
       if (state.value == null || _activeKey == key) {
         state = AsyncValue.data(d);
       }
     } catch (e) {
-      AppLog.e('学业', '${term.shortLabel} 在线刷新失败：$e');
+      AppLog.feature(
+        '学业加载',
+        ok: false,
+        ms: sw.elapsedMilliseconds,
+        detail: '${term.shortLabel} $e',
+      );
       if (state.value == null) {
         state = AsyncValue.error(e, StackTrace.current);
       }
@@ -506,6 +599,14 @@ final featureGatesProvider = FutureProvider.autoDispose<Map<String, bool>>((
 final appAccessProvider = FutureProvider.autoDispose<bool>((ref) async {
   final session = ref.watch(sessionProvider);
   if (session.status != SessionStatus.loggedIn) return true;
+  // 官方通道（学校 WebVPN）在校外同样可用，不依赖自建隧道，
+  // 因此不走「公网通道白名单」这套只管自建隧道产物的校验。
+  final client = ref.watch(jwClientProvider);
+  await client.ready;
+  if (client.wfwMode) {
+    AppLog.d('准入', '官方通道已启用，跳过隧道公网名单校验');
+    return true;
+  }
   // 校园网直连（未启用公网通道）不做名单校验
   final tunnel = ref.watch(campusTunnelProvider);
   if (!tunnel.isPublicNetwork) {

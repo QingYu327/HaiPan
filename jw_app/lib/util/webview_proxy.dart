@@ -17,4 +17,13 @@ class WebViewProxy {
       // 非 Android 平台忽略
     } catch (_) {}
   }
+
+  /// 撤销 WebView 代理（切回校园网直连时调用）
+  static Future<void> clear() async {
+    try {
+      await _channel.invokeMethod('clearProxy');
+    } on MissingPluginException {
+      // 非 Android 平台忽略
+    } catch (_) {}
+  }
 }

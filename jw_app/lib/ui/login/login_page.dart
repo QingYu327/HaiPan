@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../api/auth_api.dart';
 import '../../api/cas_auth.dart';
@@ -12,24 +13,48 @@ import '../../api/jw_client.dart';
 import '../../api/usage_api.dart';
 import '../../providers/session_provider.dart';
 import '../../providers/settings_provider.dart';
-import '../../theme/ink_page_transition.dart';
 import '../../theme/ink_tokens.dart';
 import '../../util/app_log.dart';
 import '../../util/auto_login.dart';
 import '../../util/campus_tunnel.dart';
+import '../../util/server_config.dart';
 import '../../util/webview_proxy.dart';
 import '../widgets/app_icons.dart';
 import '../widgets/ink_notice.dart';
 import '../widgets/ink_page.dart';
-import 'sso_login_page.dart';
+
+/// 登录用的三种连接方式，由用户在弹窗里显式选择
+enum LoginChannel {
+  direct('校园网直连', '校园网内直连，速度最快'),
+  wfw('教务 WEBVPN', '学校官方 WebVPN，校外可用'),
+  tunnel('公网通道', '仅白名单用户可用');
+
+  const LoginChannel(this.label, this.hint);
+
+  final String label;
+  final String hint;
+}
+
+/// 单个通道的连通性探测结果；[ok] 为 null 表示正在检测
+class _Probe {
+  const _Probe(this.ok, this.ms, this.note);
+
+  final bool? ok;
+  final int? ms;
+  final String? note;
+}
 
 /// 登录页：自建原生表单直连学校统一身份认证接口，不再先渲染网页。
 /// 认证失败或需要特殊验证方式时，可退回内嵌网页登录。
 class LoginPage extends ConsumerStatefulWidget {
-  const LoginPage({super.key, this.showGuestButton = true});
+  const LoginPage({super.key, this.showGuestButton = true, this.prefill});
 
   /// 从页面内「去登录」进入时不再显示游客按钮。
   final bool showGuestButton;
+
+  /// 静默续期失败后主界面回填的账号密码。有值时只填表不再自动提交，
+  /// 让用户补验证码/多因子后手动确认，避免连续撞登录接口。
+  final ({String username, String password})? prefill;
 
   @override
   ConsumerState<LoginPage> createState() => _LoginPageState();
@@ -51,8 +76,32 @@ class _LoginPageState extends ConsumerState<LoginPage>
   final _codeFocus = FocusNode();
 
   bool _busy = false;
-  bool _opening = false;
-  /// 校园网建议横幅是否已被关闭（仅本次登录页有效）
+
+  /// 官方通道（账号密码经 wfw 域认证）开关：由所选连接方式决定。
+  bool _useWfw = false;
+
+  /// 用户选择的连接方式；null 表示还没选（此时禁止登录）
+  LoginChannel? _channel;
+  final Map<LoginChannel, _Probe> _probe = {};
+  bool _probing = false;
+
+  /// 弹窗内容不复用页面 setState，用它通知弹窗内重新构建
+  final ValueNotifier<int> _probeTick = ValueNotifier<int>(0);
+  Future<void>? _probeFuture;
+  DateTime? _probeAt;
+  Future<void>? _channelLoad;
+  static const String _kChannel = 'login.channel';
+  static final Dio _probeDio = Dio(
+    BaseOptions(
+      connectTimeout: const Duration(seconds: 5),
+      receiveTimeout: const Duration(seconds: 6),
+    ),
+  );
+
+  /// 本次登录是否已经用自建通道兜底重试过，避免反复重试。
+  bool _triedTunnel = false;
+
+  /// 隐私说明横幅是否已被关闭（仅本次登录页有效）
   bool _bannerClosed = false;
   bool _obscure = true;
   bool _networkReady = false;
@@ -85,11 +134,137 @@ class _LoginPageState extends ConsumerState<LoginPage>
   @override
   void initState() {
     super.initState();
-    _userCtrl.text = ref.read(sessionProvider).savedUsername;
+    final prefill = widget.prefill;
+    _userCtrl.text = prefill?.username ?? ref.read(sessionProvider).savedUsername;
+    if (prefill != null && prefill.password.isNotEmpty) {
+      _pwdCtrl.text = prefill.password;
+    }
+    _channelLoad = _loadSavedChannel();
     WidgetsBinding.instance.addPostFrameCallback((_) => _bootstrap());
   }
 
+  /// 读取上一次用过的连接方式（没有则留空，强制用户先选一次）
+  Future<void> _loadSavedChannel() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      final name = p.getString(_kChannel) ?? '';
+      final saved = LoginChannel.values
+          .where((c) => c.name == name)
+          .cast<LoginChannel?>()
+          .firstWhere((_) => true, orElse: () => null);
+      if (!mounted) return;
+      if (saved != null) {
+        setState(() => _channel = saved);
+        AppLog.d('登录', '沿用上次连接方式：${saved.label}');
+      }
+    } catch (_) {
+      // 读取失败则让用户重新选择
+    }
+    unawaited(_probeChannels());
+  }
+
+  /// 三个通道并行探测：校园网 443 / wfw 门户 / 当前公网入口
+  Future<void> _probeChannels() {
+    // 同一时刻只跑一轮：并发调用直接复用进行中的 Future，
+    // 避免「点开弹窗时上一轮还在跑 → 弹窗拿不到结果一直转圈」
+    final running = _probeFuture;
+    if (running != null) return running;
+    final f = _runProbes();
+    _probeFuture = f.whenComplete(() => _probeFuture = null);
+    return _probeFuture!;
+  }
+
+  Future<void> _runProbes() async {
+    if (!mounted) return;
+    setState(() {
+      _probing = true;
+      for (final c in LoginChannel.values) {
+        _probe[c] = const _Probe(null, null, null);
+      }
+    });
+    _probeTick.value++;
+    await Future.wait([
+      _probeChannel(LoginChannel.direct, () async {
+        final sw = Stopwatch()..start();
+        final ok = await ref.read(campusTunnelProvider).probeCampusNow();
+        return (ok, ok ? sw.elapsedMilliseconds : null, ok ? null : '教务不可达');
+      }),
+      _probeChannel(LoginChannel.wfw, () async {
+        final sw = Stopwatch()..start();
+        try {
+          final r = await _probeDio.get<dynamic>(
+            'https://wfw.gdou.edu.cn/',
+            options: Options(
+              responseType: ResponseType.plain,
+              followRedirects: true,
+              validateStatus: (_) => true,
+            ),
+          );
+          final code = r.statusCode ?? 0;
+          final ok = code > 0 && code < 500;
+          return (ok, sw.elapsedMilliseconds, ok ? null : '网关 $code');
+        } catch (e) {
+          return (false, null, '不可达');
+        }
+      }),
+      _probeChannel(LoginChannel.tunnel, () async {
+        final e = ServerConfig.active;
+        final ms = await ServerConfig.ping(e);
+        return (ms != null, ms, ms == null ? '入口不可达' : e.name);
+      }),
+    ]);
+    if (!mounted) return;
+    _probeAt = DateTime.now();
+    setState(() => _probing = false);
+    _probeTick.value++;
+    AppLog.d(
+      '登录',
+      '连通性：直连=${_probe[LoginChannel.direct]?.ok} '
+          'wfw=${_probe[LoginChannel.wfw]?.ok} '
+          '通道=${_probe[LoginChannel.tunnel]?.ok}',
+    );
+  }
+
+  Future<void> _probeChannel(
+    LoginChannel c,
+    Future<(bool, int?, String?)> Function() run,
+  ) async {
+    (bool, int?, String?) r;
+    try {
+      r = await run();
+    } catch (_) {
+      r = (false, null, '不可达');
+    }
+    if (!mounted) return;
+    setState(() => _probe[c] = _Probe(r.$1, r.$2, r.$3));
+    _probeTick.value++;
+  }
+
+  void _setChannel(LoginChannel c) {
+    setState(() {
+      _channel = c;
+      _networkReady = false;
+      _triedTunnel = false;
+      _useWfw = c == LoginChannel.wfw;
+    });
+    // 记住选择，下次进入默认沿用（仍可随时改）
+    unawaited(_persistChannel(c));
+    AppLog.d('登录', '连接方式：${c.label}');
+  }
+
+  Future<void> _persistChannel(LoginChannel c) async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setString(_kChannel, c.name);
+    } catch (_) {
+      // 持久化失败不影响本次选择
+    }
+  }
+
   Future<void> _bootstrap() async {
+    // 等连接方式从本地读完，再决定能不能自动续登
+    await _channelLoad;
+    if (!mounted) return;
     if (await _maybeAutoLogin()) return;
     await _preload();
   }
@@ -99,6 +274,8 @@ class _LoginPageState extends ConsumerState<LoginPage>
   Future<bool> _maybeAutoLogin() async {
     if (!mounted || _autoTried) return false;
     _autoTried = true;
+    // 静默续期刚试过（主界面已回填账号密码），这里不再重复提交
+    if (widget.prefill != null) return false;
     if (!ref.read(settingsProvider).autoLogin) return false;
     final cred = await AutoLoginVault.read();
     if (cred == null || !mounted) return false;
@@ -112,6 +289,11 @@ class _LoginPageState extends ConsumerState<LoginPage>
     _userCtrl.text = cred.username;
     _pwdCtrl.text = cred.password;
     if (mounted) setState(() {});
+    // 连接方式必须由用户手选：没选过就不自动提交，避免和手动选择冲突
+    if (_channel == null) {
+      AppLog.d('登录', '自动登录跳过：尚未选择连接方式');
+      return false;
+    }
     await _submit();
     return true;
   }
@@ -122,13 +304,15 @@ class _LoginPageState extends ConsumerState<LoginPage>
     if (!mounted) return;
     final username = _userCtrl.text.trim();
     if (username.isEmpty) return;
+    // 还没选连接方式时不做预检：通道未定，预检只会白跑一趟
+    if (_channel == null) return;
     final cas = ref.read(casAuthProvider);
     final sw = Stopwatch()..start();
     try {
       // 认证中心公网可达：直连拉登录页与「探测校内/校外 + 建隧道」并行，
       // 校外时不用先等 4s 直连探测超时。
       Object? netError;
-      await (_networkReady ? Future<void>.value() : _configureNetwork(username))
+      await (_networkReady ? Future<void>.value() : _applyChannel(username))
           .catchError((Object e) {
         netError = e;
       });
@@ -155,8 +339,48 @@ class _LoginPageState extends ConsumerState<LoginPage>
     }
   }
 
-  /// 校外自动建通道：校内直连，校外经本地隧道访问认证中心与教务。
-  Future<void> _configureNetwork(String xh) async {
+  /// 按用户选择的连接方式准备网络：
+  /// 校园网直连 / 教务 WEBVPN（wfw）/ 自建公网通道。
+  Future<void> _applyChannel(String xh) async {
+    final cas = ref.read(casAuthProvider);
+    final tunnel = ref.read(campusTunnelProvider);
+    final client = ref.read(jwClientProvider);
+    if (xh.isNotEmpty) tunnel.setFallbackXh(xh);
+    final ch = _channel;
+    if (ch == null) throw AuthException('请先选择连接方式');
+    switch (ch) {
+      case LoginChannel.direct:
+        // 每次提交前轻量复核：避免选了直连但已经离开校园网
+        if (!await tunnel.probeCampusNow()) {
+          throw AuthException('校园网直连不可用，请切换连接方式');
+        }
+        _useWfw = false;
+        cas.setWfwMode(false);
+        cas.setProxyPort(null);
+        client.clearProxy();
+        await client.disableWfw();
+        await WebViewProxy.clear();
+        _networkReady = true;
+        AppLog.d('登录', '通道选择：校园网直连');
+      case LoginChannel.wfw:
+        _useWfw = true;
+        cas.setWfwMode(true);
+        cas.setProxyPort(null);
+        client.clearProxy();
+        await WebViewProxy.clear();
+        _networkReady = true;
+        AppLog.d('登录', '通道选择：教务 WEBVPN');
+      case LoginChannel.tunnel:
+        _useWfw = false;
+        cas.setWfwMode(false);
+        await client.disableWfw();
+        await _configureTunnel(xh);
+        _networkReady = true;
+    }
+  }
+
+  /// 自建公网通道（兜底）：官方通道失败时才走，含准入校验。
+  Future<void> _configureTunnel(String xh) async {
     final tunnel = ref.read(campusTunnelProvider);
     if (xh.isNotEmpty) tunnel.setFallbackXh(xh);
     final sw = Stopwatch()..start();
@@ -189,14 +413,14 @@ class _LoginPageState extends ConsumerState<LoginPage>
         if (port != null) ref.read(casAuthProvider).setProxyPort(port, force: true);
       }
       _networkReady = true;
-      AppLog.d('登录', '网络通道就绪 ${sw.elapsedMilliseconds}ms（隧道=$used）');
+      AppLog.d('登录', '自建通道就绪 ${sw.elapsedMilliseconds}ms（隧道=$used）');
     } on AccessDeniedException catch (e) {
       throw AuthException(e.message);
     } on AuthException {
       // 业务错误（未授权/换绑）原样上抛，不能被下面统一改写成“网络失败”
       rethrow;
     } catch (e) {
-      AppLog.e('登录', '网络通道准备失败：$e');
+      AppLog.e('登录', '自建通道准备失败：$e');
       throw AuthException(_tunnelError(e));
     }
   }
@@ -264,6 +488,12 @@ class _LoginPageState extends ConsumerState<LoginPage>
       setState(() => _error = '请输入验证码');
       return;
     }
+    // 连接方式必须由用户确认：不同网络环境下走错通道会直接登录失败
+    if (_channel == null) {
+      _error = '请先选择连接方式';
+      unawaited(_pickChannel());
+      return;
+    }
     FocusScope.of(context).unfocus();
     setState(() {
       _busy = true;
@@ -283,7 +513,7 @@ class _LoginPageState extends ConsumerState<LoginPage>
       Object? netError;
       await (_networkReady
               ? Future<void>.value()
-              : _configureNetwork(username))
+              : _applyChannel(username))
           .catchError((Object e) {
         netError = e;
       });
@@ -329,14 +559,46 @@ class _LoginPageState extends ConsumerState<LoginPage>
       }
 
       final swLogin = Stopwatch()..start();
-      final cookies = await cas.login(
+      var cookies = await cas.login(
         username: username,
         password: password,
         captcha: _needCaptcha ? _codeCtrl.text.trim() : '',
       );
       AppLog.d('登录', '密码校验 ${swLogin.elapsedMilliseconds}ms');
-      await ref.read(sessionProvider.notifier).loginWithSso(cookies);
-      AppLog.d('登录', '原生统一身份认证登录成功，总耗时 ${sw.elapsedMilliseconds}ms');
+      if (_useWfw) {
+        try {
+          await ref.read(sessionProvider.notifier).loginWithWfw(cookies);
+          AppLog.d('登录', '官方通道登录成功，总耗时 ${sw.elapsedMilliseconds}ms');
+        } on MfaRequiredException {
+          rethrow; // 多因子是正常分支，不触发兜底
+        } on AuthException catch (e) {
+          // 官方通道建不起教务会话 → 自建公网通道兜底重试一次
+          if (_triedTunnel) rethrow;
+          _triedTunnel = true;
+          AppLog.w('登录', '官方通道失败，切换自建通道兜底：${e.message}');
+          if (!mounted) rethrow;
+          showInkNotice(
+            context,
+            '官方通道不可用，正在切换自建通道重试',
+            title: '通道切换',
+            tone: InkTone.warning,
+          );
+          _useWfw = false;
+          cas.setWfwMode(false);
+          await cas.clearCookies();
+          await _configureTunnel(username);
+          cookies = await cas.login(
+            username: username,
+            password: password,
+            captcha: _needCaptcha ? _codeCtrl.text.trim() : '',
+          );
+          await ref.read(sessionProvider.notifier).loginWithSso(cookies);
+          AppLog.d('登录', '自建通道兜底登录成功，总耗时 ${sw.elapsedMilliseconds}ms');
+        }
+      } else {
+        await ref.read(sessionProvider.notifier).loginWithSso(cookies);
+        AppLog.d('登录', '原生统一身份认证登录成功，总耗时 ${sw.elapsedMilliseconds}ms');
+      }
       // 用户开启了「自动登录」时才把凭据写入系统加密存储
       if (ref.read(settingsProvider).autoLogin) {
         await AutoLoginVault.save(username, password);
@@ -447,8 +709,14 @@ class _LoginPageState extends ConsumerState<LoginPage>
     try {
       final cas = ref.read(casAuthProvider);
       final cookies = await cas.submitMfa(code);
-      await ref.read(sessionProvider.notifier).loginWithSso(cookies);
-      AppLog.d('登录', '多因子验证登录成功');
+      // 多因子是登录的另一条出口：官方通道下同样要走 wfw 回填，否则 Cookie 会落到 jw 域
+      if (_useWfw) {
+        await ref.read(sessionProvider.notifier).loginWithWfw(cookies);
+        AppLog.d('登录', '多因子验证登录成功（官方通道）');
+      } else {
+        await ref.read(sessionProvider.notifier).loginWithSso(cookies);
+        AppLog.d('登录', '多因子验证登录成功');
+      }
       if (!mounted) return;
       if (Navigator.of(context).canPop()) {
         Navigator.of(context).pop(true);
@@ -497,18 +765,6 @@ class _LoginPageState extends ConsumerState<LoginPage>
     return '登录失败，请稍后重试';
   }
 
-  Future<void> _openSso({bool wfw = false}) async {
-    if (_opening) return;
-    setState(() => _opening = true);
-    final ok = await Navigator.of(context)
-        .push<bool>(InkPageRoute(builder: (_) => SsoLoginPage(wfw: wfw)));
-    if (!mounted) return;
-    setState(() => _opening = false);
-    if (ok == true && Navigator.of(context).canPop()) {
-      Navigator.of(context).pop(true);
-    }
-  }
-
   @override
   void dispose() {
     _entrance.dispose();
@@ -517,6 +773,7 @@ class _LoginPageState extends ConsumerState<LoginPage>
     _codeCtrl.dispose();
     _mfaCtrl.dispose();
     _codeFocus.dispose();
+    _probeTick.dispose();
     super.dispose();
   }
 
@@ -568,13 +825,10 @@ class _LoginPageState extends ConsumerState<LoginPage>
                     ),
                     const SizedBox(height: InkSpacing.xxxl),
                     _formCard(),
-                    const SizedBox(height: InkSpacing.s),
-                    TextButton(
-                      onPressed: _opening || _busy ? null : () => _openSso(),
-                      child: Text(_opening ? '正在打开认证网页…' : '使用认证网页登录'),
-                    ),
+                    // 通道由程序自动选择（校内直连 / 校外官方通道 / 自建隧道兜底），
+                    // 页面只保留登录框本身，不再暴露通道入口。
                     if (widget.showGuestButton) ...[
-                      const SizedBox(height: InkSpacing.xs),
+                      const SizedBox(height: InkSpacing.s),
                       OutlinedButton(
                         onPressed: () =>
                             ref.read(sessionProvider.notifier).enterGuest(),
@@ -592,7 +846,245 @@ class _LoginPageState extends ConsumerState<LoginPage>
     );
   }
 
-  /// 校园网建议横幅：可关闭，只在本次登录页展示，不打断操作。
+  /// 多因子验证方式：圆角卡片二选一
+  Widget _mfaChoice(String value, String label, IconData icon) {
+    final scheme = Theme.of(context).colorScheme;
+    final selected = _mfaType == value;
+    final disabled = _mfaSending || _busy;
+    return InkWell(
+      borderRadius: BorderRadius.circular(InkRadius.control),
+      onTap: disabled
+          ? null
+          : () => setState(() {
+                // 只切换方式，验证码由用户主动点击发送
+                _mfaType = value;
+                _mfaSent = false;
+                _error = null;
+              }),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOut,
+        padding: const EdgeInsets.symmetric(
+          vertical: InkSpacing.s,
+          horizontal: InkSpacing.m,
+        ),
+        decoration: BoxDecoration(
+          color: selected ? scheme.primaryContainer : scheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(InkRadius.control),
+          border: Border.all(
+            color: selected ? scheme.primary : scheme.outlineVariant,
+            width: selected ? 1.4 : 1,
+          ),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              icon,
+              size: 16,
+              color: selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant,
+            ),
+            const SizedBox(width: InkSpacing.xs),
+            Text(
+              label,
+              style: context.tsBodyStrong.copyWith(
+                color: selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 连接方式选择入口：一行摘要（当前通道 + 连通性），点击弹窗切换
+  Widget _channelSelector() {
+    final cs = Theme.of(context).colorScheme;
+    final ch = _channel;
+    final p = ch == null ? null : _probe[ch];
+    final warn = inkToneColor(context, InkTone.warning);
+    return InkWell(
+      borderRadius: BorderRadius.circular(InkRadius.control),
+      onTap: _busy ? null : _pickChannel,
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: InkSpacing.m,
+          vertical: InkSpacing.s + 2,
+        ),
+        decoration: BoxDecoration(
+          color: cs.surfaceContainerHighest.withValues(alpha: 0.55),
+          borderRadius: BorderRadius.circular(InkRadius.control),
+          border: Border.all(
+            color: ch == null
+                ? warn.withValues(alpha: 0.55)
+                : cs.outlineVariant,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(AppIcons.bolt, size: 16, color: cs.onSurfaceVariant),
+            const SizedBox(width: InkSpacing.s),
+            Text('连接方式', style: context.tsSecondary),
+            const Spacer(),
+            if (ch == null)
+              Text(
+                '请选择',
+                style: context.tsBodyStrong.copyWith(color: warn),
+              )
+            else ...[
+              _statusDot(p?.ok),
+              const SizedBox(width: 6),
+              Text(ch.label, style: context.tsBodyStrong),
+              if (p?.ok != null) ...[
+                const SizedBox(width: 6),
+                Text(
+                  _probeText(p),
+                  style: context.tsCaption.copyWith(
+                    color: _probeColor(p),
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ],
+            const SizedBox(width: InkSpacing.xs),
+            Icon(AppIcons.chevronRight, size: 18, color: cs.onSurfaceVariant),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 连通性状态点：绿色可用 / 红色不可用 / 灰色检测中
+  Widget _statusDot(bool? ok) {
+    final cs = Theme.of(context).colorScheme;
+    final color = ok == null
+        ? cs.outline
+        : (ok ? context.ink.success : context.ink.danger);
+    return Container(
+      width: 8,
+      height: 8,
+      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+    );
+  }
+
+  /// 延迟分级配色：快=绿、一般=琥珀、慢=红
+  Color _latencyColor(int ms) {
+    if (ms <= 200) return context.ink.success;
+    if (ms <= 600) return inkToneColor(context, InkTone.warning);
+    return context.ink.danger;
+  }
+
+  /// 连通性文案：能连通只显示延迟，连不上显示“不可用”
+  String _probeText(_Probe? p) {
+    if (p == null || p.ok == null) return '检测中…';
+    if (p.ok == false) return '不可用';
+    return '${p.ms}ms';
+  }
+
+  Color _probeColor(_Probe? p) {
+    if (p == null || p.ok == null) return Theme.of(context).colorScheme.onSurfaceVariant;
+    if (p.ok == false) return context.ink.danger;
+    return _latencyColor(p.ms ?? 99999);
+  }
+
+  /// 弹窗选择连接方式：三选一，选择后立即生效并可登录
+  Future<void> _pickChannel() async {
+    if (_busy) return;
+    // 结果超过 20 秒就重新探测；否则直接展示上一轮结果，避免每次都转圈
+    final stale = _probeAt == null ||
+        DateTime.now().difference(_probeAt!) > const Duration(seconds: 20);
+    if (stale) unawaited(_probeChannels());
+    await showInkSheet(
+      context,
+      title: '选择连接方式',
+      child: ValueListenableBuilder<int>(
+        valueListenable: _probeTick,
+        builder: (_, _, _) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final c in LoginChannel.values) _channelTile(c),
+            const SizedBox(height: InkSpacing.s),
+            Row(
+              children: [
+                TextButton.icon(
+                  onPressed: _probing ? null : _probeChannels,
+                  icon: const Icon(AppIcons.refresh, size: 18),
+                  label: const Text('重新检测'),
+                ),
+                const Spacer(),
+                Text('选择后即可登录', style: context.tsCaption),
+              ],
+            ),
+            const SizedBox(height: InkSpacing.s),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _channelTile(LoginChannel c) {
+    final cs = Theme.of(context).colorScheme;
+    final p = _probe[c];
+    final selected = _channel == c;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: InkSpacing.s),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(InkRadius.control),
+        onTap: () {
+          _setChannel(c);
+          Navigator.pop(context);
+        },
+        child: AnimatedContainer(
+          duration: InkMotion.fast,
+          padding: const EdgeInsets.symmetric(
+            horizontal: InkSpacing.m,
+            vertical: InkSpacing.s + 2,
+          ),
+          decoration: BoxDecoration(
+            color: selected
+                ? cs.primaryContainer.withValues(alpha: 0.5)
+                : cs.surfaceContainerHighest.withValues(alpha: 0.5),
+            borderRadius: BorderRadius.circular(InkRadius.control),
+            border: Border.all(
+              color: selected ? cs.primary : cs.outlineVariant,
+              width: selected ? 1.4 : 1,
+            ),
+          ),
+          child: Row(
+            children: [
+              _statusDot(p?.ok),
+              const SizedBox(width: InkSpacing.m),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(c.label, style: context.tsBodyStrong),
+                    const SizedBox(height: 2),
+                    Text(c.hint, style: context.tsCaption),
+                  ],
+                ),
+              ),
+              const SizedBox(width: InkSpacing.s),
+              Text(
+                _probeText(p),
+                style: context.tsCaption.copyWith(
+                  color: _probeColor(p),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              if (selected) ...[
+                const SizedBox(width: InkSpacing.xs),
+                Icon(AppIcons.success, size: 16, color: cs.primary),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 隐私说明横幅：可关闭，只在本次登录页展示，不打断操作。
   Widget _campusBanner() {
     return InkCard(
       tone: InkTone.info,
@@ -605,14 +1097,15 @@ class _LoginPageState extends ConsumerState<LoginPage>
       child: Row(
         children: [
           Icon(
-            AppIcons.info,
+            AppIcons.shield,
             size: 16,
             color: inkToneColor(context, InkTone.info),
           ),
           const SizedBox(width: InkSpacing.s),
           Expanded(
             child: Text(
-              '请使用校园网登录，公网通道需向管理员申请',
+              '本软件不会获取用户敏感信息，'
+              '所有信息均从教务系统获取并缓存到本地',
               style: context.tsSecondary,
             ),
           ),
@@ -648,7 +1141,9 @@ class _LoginPageState extends ConsumerState<LoginPage>
               ),
             ],
           ),
-          const SizedBox(height: InkSpacing.l),
+          const SizedBox(height: InkSpacing.m),
+          _channelSelector(),
+          const SizedBox(height: InkSpacing.m),
           TextField(
             controller: _userCtrl,
             keyboardType: TextInputType.number,
@@ -694,23 +1189,13 @@ class _LoginPageState extends ConsumerState<LoginPage>
           ),
           if (_needMfa) ...[
             const SizedBox(height: InkSpacing.m),
-            SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(value: '4', label: Text('企业微信')),
-                ButtonSegment(value: '3', label: Text('短信')),
+            // 验证方式：圆角卡片式二选一，选中项高亮描边
+            Row(
+              children: [
+                Expanded(child: _mfaChoice('4', '企业微信', AppIcons.wechat)),
+                const SizedBox(width: InkSpacing.s),
+                Expanded(child: _mfaChoice('3', '短信', AppIcons.sms)),
               ],
-              selected: {_mfaType},
-              showSelectedIcon: false,
-              onSelectionChanged: (_mfaSending || _busy)
-                  ? null
-                  : (v) {
-                      // 只切换方式，验证码由用户主动点击发送
-                      setState(() {
-                        _mfaType = v.first;
-                        _mfaSent = false;
-                        _error = null;
-                      });
-                    },
             ),
             const SizedBox(height: InkSpacing.m),
             Row(
@@ -778,7 +1263,7 @@ class _LoginPageState extends ConsumerState<LoginPage>
           ],
           const SizedBox(height: InkSpacing.l),
           FilledButton(
-            onPressed: _busy ? null : _submit,
+            onPressed: (_busy || _channel == null) ? null : _submit,
             style: FilledButton.styleFrom(
               minimumSize: const Size.fromHeight(48),
             ),

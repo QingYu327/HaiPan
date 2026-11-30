@@ -21,6 +21,7 @@ abstract final class AppIcons {
   static const IconData chevronRight = Icons.chevron_right_rounded;
   static const IconData chevronLeft = Icons.chevron_left_rounded;
   static const IconData expandMore = Icons.expand_more_rounded;
+  static const IconData arrowUp = Icons.arrow_upward_rounded;
   static const IconData refresh = Icons.refresh_rounded;
   static const IconData close = Icons.close_rounded;
   static const IconData info = Icons.info_outline_rounded;
@@ -45,6 +46,10 @@ abstract final class AppIcons {
   static const IconData location = Icons.place_outlined;
   static const IconData teacher = Icons.person_outline_rounded;
   static const IconData add = Icons.add_rounded;
+
+  // 多因子验证方式
+  static const IconData wechat = Icons.chat_bubble_outline_rounded;
+  static const IconData sms = Icons.sms_outlined;
 
   // 成绩
   static const IconData chartBar = Icons.bar_chart_rounded;

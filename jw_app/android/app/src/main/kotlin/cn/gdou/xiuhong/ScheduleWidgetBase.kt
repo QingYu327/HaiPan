@@ -1082,7 +1082,9 @@ abstract class ScheduleWidgetBase : AppWidgetProvider() {
         private const val PET_TICK_INTERVAL_MS = 15_000L
 
         /** 宠物动作 / 位置的变化粒度（分钟），与宠物动作表保持一致 */
-        const val PET_BUCKET_MINUTES = 6
+        // 位置换档间隔：动画每 15 秒一轮，6 分钟只有 24 轮，
+        // 边界处容易正好卡在动画播放中；放宽到 10 分钟（40 轮）后明显更稳。
+        const val PET_BUCKET_MINUTES = 10
 
         /**
          * 15 秒一次的宠物闹钟（链式精确闹钟）。

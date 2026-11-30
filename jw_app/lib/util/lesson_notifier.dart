@@ -49,11 +49,12 @@ class LessonNotifier {
       // 读取失败按未登录处理，登录成功后会重新置位
     }
     if (!kIsWeb && Platform.isAndroid) {
-      // 请求通知权限；渠道与闹钟由原生侧创建/恢复
+      // 通知渠道由原生侧创建；权限统一交给「权限引导」逐项申请，
+      // 避免冷启动时系统弹窗和 App 内引导弹窗同时出现。
       try {
-        await _ch.invokeMethod('requestPerm');
+        await _ch.invokeMethod('ensureChannel');
       } catch (_) {
-        // 权限请求失败不阻塞
+        // 渠道创建失败不阻塞
       }
     }
   }
@@ -104,24 +105,6 @@ class LessonNotifier {
       } catch (_) {
         // 权限请求失败不阻塞
       }
-    }
-  }
-
-  /// 一次性权限引导：通知 → 精确闹钟 → 电池优化 →（MIUI）自启动。
-  /// 返回各权限最终状态（notifications / exact / battery）；非 Android 返回空。
-  static Future<Map<String, bool>> requestAllPerms() async {
-    if (kIsWeb || !Platform.isAndroid) return const {};
-    try {
-      final r = await _ch
-          .invokeMethod<Map<dynamic, dynamic>>('requestAllPerms')
-          // 用户可能停在系统设置页很久，超时后按未完成处理
-          .timeout(const Duration(minutes: 3), onTimeout: () => null);
-      if (r == null) return const {};
-      return {
-        for (final e in r.entries) '${e.key}': e.value == true,
-      };
-    } catch (_) {
-      return const {};
     }
   }
 
@@ -177,6 +160,16 @@ class LessonNotifier {
       } catch (_) {
         // 系统设置不可用时忽略
       }
+    }
+  }
+
+  /// 当前 ROM 是否有稳定的「自启动」设置页（目前仅 MIUI）
+  static Future<bool> autoStartSupported() async {
+    if (kIsWeb || !Platform.isAndroid) return false;
+    try {
+      return await _ch.invokeMethod<bool>('autoStartSupported') ?? false;
+    } catch (_) {
+      return false;
     }
   }
 

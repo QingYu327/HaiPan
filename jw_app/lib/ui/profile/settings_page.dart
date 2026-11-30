@@ -412,12 +412,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
   }
 
-  /// 当前学期开学日（用于校准周数）
+  /// 当前学期开学日（用于校准周数）：手动设置优先，其次教务校历同步值
   Widget _semesterStartRow(BuildContext context, WidgetRef ref) {
-    final start = ref.watch(settingsProvider).semesterStart;
+    final term = TermUtils.currentTerm();
+    final override = ref.watch(settingsProvider).semesterStart;
+    final synced = TermUtils.syncedStart(term);
+    final start = override ?? synced;
     final txt = start == null
-        ? '系统估算（${TermUtils.currentTerm().xqm == "3" ? "9月" : "3月"}）'
-        : '${start.year}-${start.month.toString().padLeft(2, "0")}-${start.day.toString().padLeft(2, "0")}';
+        ? '系统估算（${term.xqm == "3" ? "9月" : "3月"}）'
+        : '${start.year}-${start.month.toString().padLeft(2, "0")}-${start.day.toString().padLeft(2, "0")}'
+            '${override == null ? '（校历）' : ''}';
     return InkSettingTile(
       title: '开学周起始日期',
       icon: AppIcons.week,
@@ -785,7 +789,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               size: 18, color: context.ink.secondaryLabel),
         );
       }
+      // 这里只是几十像素的选择卡预览，按缩略图尺寸解码即可
       return Image.file(File(s.backgroundImage),
+          cacheWidth: 240,
           fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox());
     }
     if (style == 'ink') {
