@@ -11,15 +11,12 @@ import '../../providers/session_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../theme/ink_tokens.dart';
 import '../../util/app_log.dart';
-import '../../util/custom_courses.dart';
 import '../../util/lesson_notifier.dart';
 import '../../util/notify_target.dart';
 import '../../util/section_times.dart';
 import '../../util/term_utils.dart';
 import '../widgets/app_icons.dart';
 import '../widgets/common.dart';
-import '../widgets/ink_dialog.dart';
-import '../widgets/ink_notice.dart';
 import '../widgets/ink_page.dart';
 
 const _dayNames = ['', '一', '二', '三', '四', '五', '六', '日'];
@@ -76,15 +73,6 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
   int? _handledNotifyId; // 已消费的通知目标，避免重复弹详情
   final ScrollController _scrollCtrl = ScrollController();
   DateTime? _lastViewSwitch; // 三态切换节流，避免快速点击产生残影
-
-  /// 手动添加的临时课程（只在本机，按学期加载）
-  List<CourseEntry> _custom = const [];
-  String? _customTerm;
-
-  /// 空白格子双击判定：记录上一次点击的位置与时间
-  DateTime? _lastBlankTapAt;
-  int? _lastBlankCol;
-  int? _lastBlankRow;
 
   @override
   void dispose() {
@@ -459,192 +447,17 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
     );
   }
 
-  /// 学期切换后按需加载本机保存的自定义课程
-  void _ensureCustom(String term) {
-    if (_customTerm == term) return;
-    _customTerm = term;
-    CustomCourseStore.load(term).then((list) {
-      if (!mounted) return;
-      setState(() => _custom = list);
-    });
-  }
-
-  /// 空白格子点击：第一次只提示，600ms 内再点同一格就进入添加。
-  /// 不做真正的 onDoubleTap：课表外层还有横向滑动切周，双击会吃掉滑动手势。
-  void _onBlankTap(int weekday, int section) {
-    final now = DateTime.now();
-    final same = _lastBlankCol == weekday && _lastBlankRow == section;
-    final quick = _lastBlankTapAt != null &&
-        now.difference(_lastBlankTapAt!) < const Duration(milliseconds: 600);
-    if (same && quick) {
-      _lastBlankTapAt = null;
-      _lastBlankCol = null;
-      _lastBlankRow = null;
-      unawaited(_addCustomCourse(weekday, section));
-      return;
-    }
-    _lastBlankTapAt = now;
-    _lastBlankCol = weekday;
-    _lastBlankRow = section;
-    showInkNotice(
-      context,
-      '再点一次「周${_dayNames[weekday]} 第$section 节」即可添加自定义课程',
-      title: '临时调课',
-      tone: InkTone.info,
-    );
-  }
-
-  Future<void> _addCustomCourse(int weekday, int section) async {
-    final term = ref.read(termProvider('timetable'));
-    final nameCtrl = TextEditingController();
-    final teacherCtrl = TextEditingController();
-    final roomCtrl = TextEditingController();
-    final endCtrl = TextEditingController(text: '$section');
-    await showInkSheet(
-      context,
-      title: '添加自定义课程',
-      child: SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(
-          InkSpacing.l,
-          InkSpacing.s,
-          InkSpacing.l,
-          MediaQuery.viewInsetsOf(context).bottom + InkSpacing.l,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              '周${_dayNames[weekday]} · 第 $section 节起 · 仅本机可见',
-              style: context.tsSecondary,
-            ),
-            const SizedBox(height: InkSpacing.m),
-            TextField(
-              controller: nameCtrl,
-              autofocus: true,
-              textInputAction: TextInputAction.next,
-              decoration: const InputDecoration(hintText: '课程名（必填）'),
-            ),
-            const SizedBox(height: InkSpacing.s),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: teacherCtrl,
-                    decoration: const InputDecoration(hintText: '教师（可选）'),
-                  ),
-                ),
-                const SizedBox(width: InkSpacing.s),
-                Expanded(
-                  child: TextField(
-                    controller: roomCtrl,
-                    decoration: const InputDecoration(hintText: '地点（可选）'),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: InkSpacing.s),
-            TextField(
-              controller: endCtrl,
-              keyboardType: TextInputType.number,
-              decoration: InputDecoration(hintText: '结束节次（默认 $section）'),
-            ),
-            const SizedBox(height: InkSpacing.m),
-            FilledButton(
-              onPressed: () async {
-                final name = nameCtrl.text.trim();
-                if (name.isEmpty) {
-                  showInkNotice(
-                    context,
-                    '请先填写课程名',
-                    tone: InkTone.warning,
-                  );
-                  return;
-                }
-                final end =
-                    (int.tryParse(endCtrl.text.trim()) ?? section).clamp(
-                  section,
-                  12,
-                );
-                final entry = CourseEntry(
-                  kcmc: name,
-                  teacher: teacherCtrl.text.trim(),
-                  room: roomCtrl.text.trim(),
-                  weekday: weekday,
-                  startSection: section,
-                  endSection: end,
-                  zcd: '自定义',
-                  custom: true,
-                );
-                final list = await CustomCourseStore.add(
-                  term.shortLabel,
-                  entry,
-                );
-                if (!mounted) return;
-                setState(() => _custom = list);
-                Navigator.of(context).pop();
-                showInkNotice(
-                  context,
-                  '已添加「$name」：周${_dayNames[weekday]} 第$section-$end节',
-                  title: '临时调课',
-                  tone: InkTone.success,
-                );
-              },
-              child: const Text('添加'),
-            ),
-          ],
-        ),
-      ),
-    );
-    nameCtrl.dispose();
-    teacherCtrl.dispose();
-    roomCtrl.dispose();
-    endCtrl.dispose();
-  }
-
-  /// 点击自定义课程：展示信息并允许删除（官方课程走原有详情页）
-  Future<void> _showCustomCourse(CourseEntry c) async {
-    final term = ref.read(termProvider('timetable'));
-    final ok = await showInkDialog(
-      context,
-      title: c.kcmc,
-      message: '周${_dayNames[c.weekday]} 第 ${c.startSection}-${c.endSection} 节'
-          '${c.room.isEmpty ? '' : '\n${c.room}'}'
-          '${c.teacher.isEmpty ? '' : '\n${c.teacher}'}\n\n'
-          '这是你手动添加的临时课程，只保存在本机。',
-      confirmText: '删除',
-      danger: true,
-    );
-    if (ok != true) return;
-    final idx = _custom.indexWhere(
-      (e) =>
-          e.kcmc == c.kcmc &&
-          e.weekday == c.weekday &&
-          e.startSection == c.startSection &&
-          e.endSection == c.endSection,
-    );
-    if (idx < 0) return;
-    final list = await CustomCourseStore.removeAt(term.shortLabel, idx);
-    if (!mounted) return;
-    setState(() => _custom = list);
-    showInkNotice(context, '已删除「${c.kcmc}」', tone: InkTone.info);
-  }
-
   /// 课表主体：星期表头吸顶，只让课程网格上下滚动。
   Widget _buildTimetable(Timetable t) {
     final term = ref.read(termProvider('timetable'));
     final termIsCurrent = term == TermUtils.currentTerm();
-    _ensureCustom(term.shortLabel);
 
     // 本周有课的课程（按课程名分配固定颜色）
     // 无论当前学期还是历史学期，都按所选周次过滤，避免旧学期把所有课程堆到同一周。
-    // 末尾并入用户手动添加的临时课程。
-    final courses = [
-      ...t.courses
-          .where((c) => c.isScheduled)
-          .where((c) => c.weeks.isEmpty || c.weeks.contains(_week)),
-      ..._custom.where((c) => c.weeks.isEmpty || c.weeks.contains(_week)),
-    ];
+    final courses = t.courses
+        .where((c) => c.isScheduled)
+        .where((c) => c.weeks.isEmpty || c.weeks.contains(_week))
+        .toList();
 
     // 每个星期几对应的日期（仅当前学期按估算开学日计算，历史学期不显示）
     final weekStart = TermUtils.weekStartDate(term, _week);
@@ -797,9 +610,6 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
     for (final c in partnerCourses) {
       if (c.endSection > sections) sections = c.endSection;
     }
-    for (final c in _custom) {
-      if (c.endSection > sections) sections = c.endSection;
-    }
     final gridH = sections * rowH;
     final dayW = (MediaQuery.sizeOf(context).width - leftW) / 7;
 
@@ -898,24 +708,6 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
                 ),
               ),
             ),
-          // 空白格子点击层：单击提示、600ms 内再点一次即可添加自定义课程。
-          // 放在课程卡片之前，已有课程仍在上层优先响应自己的点击。
-          Positioned(
-            left: leftW,
-            top: 0,
-            width: dayW * 7,
-            height: gridH,
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTapUp: (d) {
-                final col = (d.localPosition.dx / dayW).floor().clamp(0, 6) + 1;
-                final row =
-                    (d.localPosition.dy / rowH).floor().clamp(0, sections - 1) +
-                        1;
-                _onBlankTap(col, row);
-              },
-            ),
-          ),
           // 课程卡片：不切分色块；TA 课程在底层，我的课程在上层
           for (var d = 1; d <= 7; d++)
             ..._buildDayCards(
@@ -974,11 +766,7 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
         room: c.room,
         color: palette[colorMap[c.kcmc] ?? 0],
         heart: heart,
-        badge: c.custom ? '自定义' : null,
-        onTap: onTap ??
-            () => c.custom
-                ? _showCustomCourse(c)
-                : showCourseDetail(context, c),
+        onTap: onTap ?? () => showCourseDetail(context, c),
       );
     }
 
