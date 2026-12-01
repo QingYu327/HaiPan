@@ -185,6 +185,36 @@ async function handle(request) {
     return json({ ok: true, n: kept.length });
   }
 
+  // ---- /logs：管理员读取故障日志（按天分桶）----
+  // 用法：GET /logs?admin=<学号>&secret=<密钥>[&day=YYYYMMDD]
+  // 不带 day 时返回最近 3 天。仅管理员可读，避免日志外泄。
+  if (url.pathname === '/logs' && request.method === 'GET') {
+    const admin = (url.searchParams.get('admin') || '').trim();
+    const secret = (url.searchParams.get('secret') || '').trim();
+    if (admin !== ADMIN || secret !== PERM_SECRET) {
+      return json({ ok: false, error: 'unauthorized' });
+    }
+    const rawDay = (url.searchParams.get('day') || '').replace(/\D/g, '');
+    const days = rawDay
+      ? [rawDay.slice(0, 8)]
+      : [0, 1, 2].map((i) =>
+          new Date(Date.now() - i * 86400000)
+            .toISOString()
+            .slice(0, 10)
+            .replace(/-/g, '')
+        );
+    const logs = {};
+    for (const d of days) {
+      let list = [];
+      try {
+        const raw = await ALLOW.get(`LOG:${d}`);
+        if (raw) list = JSON.parse(raw);
+      } catch (_) {}
+      logs[d] = Array.isArray(list) ? list : [];
+    }
+    return json({ ok: true, days, logs });
+  }
+
   // ---- 公告：管理员下发，所有客户端只读 ----
   if (url.pathname === '/notice') {
     if (request.method === 'POST') {
