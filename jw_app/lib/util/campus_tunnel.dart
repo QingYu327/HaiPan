@@ -81,9 +81,23 @@ class CampusTunnel {
     // 官方 WebVPN 通道下所有请求都走 wfw 反代，不需要本地隧道；
     // 但它仍是校外访问，公网准入校验照常生效。
     if (client.wfwMode) {
-      _public = false;
-      _wfw = true;
-      return false;
+      // 已经回到校园网：网关在校园网内不代理教务（一律 302 回裸域），
+      // 先切回直连再探测，避免每次启动都先撞一轮 302/901 才回退。
+      var campus = false;
+      try {
+        campus =
+            !await NetworkInfo.isCellularOnly() && await _directReachable();
+      } catch (_) {
+        // 判断失败就沿用官方通道
+      }
+      if (campus) {
+        await client.disableWfw();
+        AppLog.d('通道', '检测到校园网，自动从官方通道切回直连');
+      } else {
+        _public = false;
+        _wfw = true;
+        return false;
+      }
     }
     _wfw = false;
     final known = (xh ?? '').trim();

@@ -13,6 +13,12 @@ class TimetableApi {
   final JwClient client;
   TimetableApi(this.client);
 
+  /// 校历短缓存：登录成功后「会话层」和「课表页」会各请求一次校历，
+  /// 同一学期 10 分钟内直接复用上一份结果，省掉一次多余往返。
+  final Map<String, ({DateTime? startDate, int totalWeeks})> _calCache = {};
+  final Map<String, DateTime> _calAt = {};
+  static const Duration _calTtl = Duration(minutes: 10);
+
   Future<Timetable> fetch(Term term) async {
     final resp = await client.postData('/kbcx/xskbcx_cxXsgrkb.html', {
       'xnm': term.xnm,
@@ -55,6 +61,14 @@ class TimetableApi {
   Future<({DateTime? startDate, int totalWeeks})?> fetchCalendar(
     Term term,
   ) async {
+    final key = '${term.xnm}-${term.xqm}';
+    final cached = _calCache[key];
+    final at = _calAt[key];
+    if (cached != null &&
+        at != null &&
+        DateTime.now().difference(at) < _calTtl) {
+      return cached;
+    }
     try {
       final resp = await client.postData(
         '/kbcx/xskbcxZccx_cxZcByXnxq.html?gnmkdm=N2154',
@@ -80,7 +94,10 @@ class TimetableApi {
         if (start != null) break;
       }
       AppLog.d('课表', '校历 ${term.shortLabel} 开学=$start 总周数=${data.length}');
-      return (startDate: start, totalWeeks: data.length);
+      final result = (startDate: start, totalWeeks: data.length);
+      _calCache[key] = result;
+      _calAt[key] = DateTime.now();
+      return result;
     } catch (e) {
       // 校历只是校准用，失败不影响课表
       AppLog.w('课表', '校历获取失败：$e');

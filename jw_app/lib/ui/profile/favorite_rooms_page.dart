@@ -589,25 +589,22 @@ class _FavoriteRoomsPageState extends ConsumerState<FavoriteRoomsPage> {
       children: [
         _label(label),
         const SizedBox(height: InkSpacing.s),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              for (var i = 0; i < names.length; i++) ...[
-                if (i > 0) const SizedBox(width: InkSpacing.s),
-                KeyedSubtree(
-                  key: focusKey != null && i + 1 == focusValue
-                      ? focusKey
-                      : null,
-                  child: _FilterPill(
-                    label: names[i],
-                    selected: set.contains(i + 1),
-                    onTap: () => _toggle(set, i + 1),
-                  ),
+        // 换行铺满，而不是横向滚动：20 个周次 / 10 个节次横向滚时，
+        // 右侧最后一个选项会被切掉一半（日曜日只剩 7px），看起来像坏掉了。
+        Wrap(
+          spacing: InkSpacing.s,
+          runSpacing: InkSpacing.s,
+          children: [
+            for (var i = 0; i < names.length; i++)
+              KeyedSubtree(
+                key: focusKey != null && i + 1 == focusValue ? focusKey : null,
+                child: _FilterPill(
+                  label: names[i],
+                  selected: set.contains(i + 1),
+                  onTap: () => _toggle(set, i + 1),
                 ),
-              ],
-            ],
-          ),
+              ),
+          ],
         ),
       ],
     );

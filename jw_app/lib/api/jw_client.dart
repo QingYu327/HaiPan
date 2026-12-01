@@ -280,9 +280,16 @@ class JwClient {
       );
       if (_wfw) {
         resp = await _followHealed(resp);
+        final code = resp.statusCode ?? 0;
+        // 逐跳跟随结束后仍是 3xx：网关把请求弹回了同一地址，
+        // 本质是会话不可用，不能当成数据让业务层报「格式异常」。
+        if (code >= 300 && code < 400) {
+          AppLog.w('网络', 'POST $path → $code（官方通道跳转未闭合，按会话失效处理）');
+          onSessionExpired?.call();
+          throw SessionExpiredException();
+        }
         // 官方通道放行了所有状态码，网关 5xx 会原样返回错误页。
         // 提前拦下来，避免错误页被业务层当成数据解析、报成「格式异常」。
-        final code = resp.statusCode ?? 0;
         if (code >= 400) {
           AppLog.w('网络', 'POST $path → $code（官方通道）');
           throw Exception('教务接口暂时不可用（HTTP $code）');
