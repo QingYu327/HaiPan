@@ -37,7 +37,8 @@ class ProfilePage extends ConsumerWidget {
     var collegeLabel = s.jgmc;
     if (collegeLabel.isEmpty && s.bjmc.contains('学院')) {
       final idx = s.bjmc.indexOf('学院');
-      collegeLabel = s.bjmc.substring(0, idx + 2);
+      // 班级名可能不足 4 个字：截断前夹一下，避免 RangeError 把整页打崩
+      collegeLabel = s.bjmc.substring(0, (idx + 2).clamp(0, s.bjmc.length));
     }
 
     final entries = <_Entry>[

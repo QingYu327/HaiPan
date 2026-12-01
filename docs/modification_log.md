@@ -11,6 +11,36 @@
 > 6. 遗留问题与下一步。
 > 新批次写在最上方（最新在前）。
 
+## 2026-12-01 · Batch142：通知/精确闹钟权限实测 + 云端日志第二轮分析（修 RangeError）
+
+### 1. 「只给通知+自启动，通知能不能准点」的实测答案
+在本机 Redmi（Android 15 / HyperOS）上做了四轮对照，用 `dumpsys alarm` 看排程类型与窗口、用 `dumpsys notification` 看实际到达时间：
+
+| 场景 | 排程 | 实测结果 |
+| --- | --- | --- |
+| 正常（通知开 + 精确闹钟默认） | `Alarm clock`，`window=0`，`exactAllowReason=policy_permission` | 计划 `20:09:44.715`，通知 `20:09:45` 到达，延迟 <1s |
+| `appops set SCHEDULE_EXACT_ALARM ignore` | 仍是 `Alarm clock`、`window=0` | 系统直接忽略这个 appop——因为应用声明了 `USE_EXACT_ALARM` |
+| 撤销 `USE_EXACT_ALARM` | 无法撤销：`pm revoke` 报 `not a changeable permission type`，`granted=true` | 该权限**安装即授予且用户不可关闭** |
+| 撤销通知权限（`POST_NOTIFICATIONS`） | 闹钟仍排了 58 条 | 60s 后**没有**任何通知（`grep -c pkg=cn.gdou.xiuhong` = 0） |
+| 恢复通知权限后再测 | `Alarm clock`、`window=0` | 触发 `20:14:38` → 通知 `20:15:42`（轮询 5s 粒度，实际准点） |
+
+结论：
+- **精确闹钟不需要用户手动授权**：Android 13+ 由 `USE_EXACT_ALARM` 安装即授予（且不可被用户撤销）；Android 12 由 `SCHEDULE_EXACT_ALARM` 默认授予。
+- 真正必需、且必须由用户点选的只有**通知**；MIUI/HyperOS 上再加**自启动**（决定清理后台后能否长期存活）。
+- 电池优化白名单只影响长时间深度休眠场景，对「60 秒内触发」没有影响；既然已去掉该授权，提醒在长期后台的唯一保障就是「自启动」。
+
+### 2. 云端日志第二轮分析（11-29 0 条 / 11-30 71 条 / 12-01 29 条）
+- **发现崩溃**：`[E] [Flutter] RangeError (end): Invalid value: Not in inclusive range 0..2: 4`，栈指向
+  `rank_page.dart:46 _filterByEnrollment` —— 学期选项值不足 4 位时 `substring(0,4)` 直接抛异常，整页崩掉。已改为「长度不足 4 位直接返回 false」，并给 `profile_page` 同类截断加上 `clamp`。
+- `00:13:30 通知关 · 已排0条` 与 `00:20:43 通知开 · 已排50条` 对照：通知权限关闭时用户实际上收不到任何提醒（本轮实测也复现了）。
+- `00:23:23 多因子验证失败：官方通道未建立教务会话` + `00:23:29 验证码错误`：夜间弱网下的登录失败，属 Batch139 之前版本。
+- `00:13 / 01:02 / 01:20` 多条 `bad response` E：同一时段的网关 5xx / 901，已在 Batch139-141 处理。
+- `[W] 复用隧道不可用，回退逐连接模式：WebSocketException`：多路复用降级，属预期兜底。
+- 12-01 新增 `19:42:47 跳过 2 个探测不通的入口：cloudflare、东莞节点`：校园网内这两个入口不可达，深圳/国内直连可用，认证仍成功。
+
+### 验证与发布
+- `flutter analyze` 无问题；debug arm64 构建并覆盖安装；本轮实测通知均正常到达。
+
 ## 2026-12-01 · Batch141：权限只留通知+自启动、云端日志接口上线并分析、网络切换双向验证
 
 ### 1. 授权只保留「通知 + 自启动」

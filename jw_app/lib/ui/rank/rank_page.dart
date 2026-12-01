@@ -41,11 +41,14 @@ class _RankPageState extends ConsumerState<RankPage> {
   /// 只看晚于入学年的学期
   List<RankOption> _filterByEnrollment(List<RankOption> all) {
     final enrollmentYear = ref.watch(enrollmentYearProvider);
-    return all
-        .where(
-          (o) => (int.tryParse(o.value.substring(0, 4)) ?? 0) >= enrollmentYear,
-        )
-        .toList();
+    return all.where((o) {
+      // 云端日志里踩过 RangeError：选项值不足 4 位（如"全部"）时
+      // substring(0,4) 会直接抛异常，整页崩掉。
+      final v = o.value.trim();
+      if (v.length < 4) return false;
+      final year = int.tryParse(v.substring(0, 4));
+      return year != null && year >= enrollmentYear;
+    }).toList();
   }
 
   @override
