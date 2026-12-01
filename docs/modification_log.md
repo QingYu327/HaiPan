@@ -11,6 +11,25 @@
 > 6. 遗留问题与下一步。
 > 新批次写在最上方（最新在前）。
 
+## 2026-12-01 · Batch133：隧道改为白名单显式启用，离开校园网默认走 WEBVPN
+
+### 通道准入
+- `CampusTunnel` 新增 `allowTunnel`（默认 false）：只有用户在登录页显式选择「公网通道」才为 true，启动时从 `login.channel` 读回。
+- `adapt()`：移动数据 / 校外且未允许隧道时直接返回 false，不再默认建隧道（隧道需按学号开通白名单）。
+- `main.onConnectionError`：未允许隧道时不触发兜底建隧道，交给会话层引导 WEBVPN。
+
+### 随网络自动切换
+- 登录页探测后：校园网内 WEBVPN 标「不可用」并切回直连；校外直连标「校园网外不可用」，WEBVPN 可用时自动切到 WEBVPN 并持久化。
+- `_bootstrap()` 先等一轮探测再自动登录，避免拿直连去撞校外。
+
+### 续期与恢复
+- `_recoverSession()` 校外：隧道用户才建隧道；其他用户复用 WEBVPN 既有会话，没有则回落到重新登录。
+- `_silentLogin()`：校园网一律直连；校外默认使用学校官方 WEBVPN 认证根（`cas.setWfwMode(true)` + `loginWithWfw`），只有 `allowTunnel` 用户才走隧道。
+- 会话 Cookie 不被清除：校外切 WEBVPN 只动 wfw 域，回到校园网直连即可复用原 jw 域会话，无感切换。
+
+### 验证
+- `flutter analyze`：No issues found；`flutter test test/wfw_url_heal_test.dart`：12/12；release arm64 构建通过（34.3MB）。
+
 ## 2026-12-01 · Batch132：跨网恢复顺序改为「教务 WEBVPN → 自建隧道」
 
 ### 恢复顺序

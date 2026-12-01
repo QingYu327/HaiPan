@@ -62,6 +62,9 @@ Future<void> _warmup(ProviderContainer container) async {
     } catch (_) {
       // 会话 Provider 仍在构建时忽略，交给启动期自适应处理
     }
+    // 隧道需要白名单：只有用户在登录页显式选择「公网通道」时才启用。
+    // 其他情况返回 false，由会话层引导改用学校官方 WEBVPN 重新登录。
+    if (!tunnel.allowTunnel) return false;
     return tunnel.adapt(client, xh: xh);
   };
   // 901（隧道未就绪）重试前先等复用连接建好，移动网络首连不再直接报错
@@ -76,6 +79,13 @@ Future<void> _warmup(ProviderContainer container) async {
     TermUtils.loadStarts(),
   ]);
   AppLog.d('启动', '基础初始化 ${sw.elapsedMilliseconds}ms');
+  // 读回上次选择的连接方式：只有「公网通道」才允许校外自动建隧道
+  try {
+    final p = await SharedPreferences.getInstance();
+    tunnel.allowTunnel = p.getString('login.channel') == 'tunnel';
+  } catch (_) {
+    // 读取失败按「不允许隧道」处理，交给官方 WEBVPN
+  }
   // 故障上报：只聚合 W/E 级日志，按设备每日限次，避免打满云端 KV 写入额度
   ErrorReporter.instance.attach();
   // 冷启动也按缓存课表重排一次，避免没打开课表页就漏掉提醒

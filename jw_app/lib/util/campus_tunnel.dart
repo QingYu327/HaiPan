@@ -49,6 +49,11 @@ class CampusTunnel {
   bool get isRunning => _server != null;
   int? get port => _port;
 
+  /// 校外是否允许建自建隧道。
+  /// 隧道要按学号开通白名单，不是人人可用：只有用户在登录页显式选择
+  /// 「公网通道」时才打开，否则校外一律交给学校官方 WEBVPN。
+  bool allowTunnel = false;
+
   /// 本次自适应是否判定为「需要公网通道」。
   /// 校园网直连为 false —— 公网准入名单只对通道用户生效。
   bool _public = false;
@@ -99,6 +104,11 @@ class CampusTunnel {
     // 移动数据下直连校园网必然失败，直接建通道，省掉每次 4s 的探测等待；
     // Wi-Fi 仍先试直连，校内网络可以零通道使用。
     if (await NetworkInfo.isCellularOnly()) {
+      if (!allowTunnel) {
+        _public = false;
+        AppLog.d('通道', '移动数据且未选择公网通道，交给官方 WEBVPN');
+        return false;
+      }
       _public = true;
       final p = await ensureStarted();
       client.setProxyPort(p, force: true);
@@ -109,6 +119,11 @@ class CampusTunnel {
     }
     if (await _directReachable()) {
       _public = false;
+      return false;
+    }
+    if (!allowTunnel) {
+      _public = false;
+      AppLog.d('通道', '校外且未选择公网通道，交给官方 WEBVPN');
       return false;
     }
     _public = true;

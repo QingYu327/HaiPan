@@ -213,17 +213,22 @@ class SessionNotifier extends Notifier<SessionState> {
       } catch (e) {
         AppLog.w('会话', 'WEBVPN 会话探测失败：$e');
       }
-      // WEBVPN 没有可用会话：再建自建隧道，用 jw 域既存 Cookie 直接续上
-      try {
-        await tunnel.adapt(client, xh: username);
-        if (await client.probeLoggedIn()) {
-          await _syncLoginChannel();
-          _invalidateData();
-          AppLog.d('会话', '已切到公网通道，会话保持在线');
-          return true;
+      // 隧道要白名单：只有用户显式选过「公网通道」才建。
+      // 其他用户校外一律走学校官方 WEBVPN，没有会话就回落到重新登录。
+      if (tunnel.allowTunnel) {
+        try {
+          await tunnel.adapt(client, xh: username);
+          if (await client.probeLoggedIn()) {
+            await _syncLoginChannel();
+            _invalidateData();
+            AppLog.d('会话', '已切到公网通道，会话保持在线');
+            return true;
+          }
+        } catch (e) {
+          AppLog.w('会话', '切换公网通道失败：$e');
         }
-      } catch (e) {
-        AppLog.w('会话', '切换公网通道失败：$e');
+      } else {
+        AppLog.d('会话', '校外未开通公网通道，改用教务 WEBVPN 续期');
       }
       return _tryAutoRelogin(username);
     }
@@ -485,29 +490,33 @@ class SessionNotifier extends Notifier<SessionState> {
     try {
       final client = ref.read(jwClientProvider);
       final tunnel = ref.read(campusTunnelProvider);
-      // 校外优先复用教务 WEBVPN 的既有会话（与换网自愈保持同一顺序）：
-      // 有 wfw 域 Cookie 才尝试，没有直接跳过，不会白等探测。
-      // 校园网内不试 WEBVPN——校内网关不代理教务。
       final cellular = await NetworkInfo.isCellularOnly();
       final campus = !cellular && await tunnel.probeCampusNow();
-      if (!client.wfwMode && !campus) {
+      // 校园网内一律直连；校外默认学校官方 WEBVPN，只有显式选过
+      // 「公网通道」的用户才走自建隧道（隧道需要白名单）。
+      var useWfw = campus ? false : client.wfwMode;
+      if (!campus && !useWfw) {
+        // 先看 WEBVPN 有没有既有会话（有 Cookie 才会真正探测）
         try {
           if (await client.switchToOtherChannelIfAlive()) {
             client.clearProxy();
+            useWfw = true;
           }
         } catch (e) {
           AppLog.d('会话', '续期前 WEBVPN 会话探测异常：$e');
         }
+        if (!useWfw && !tunnel.allowTunnel) useWfw = true;
       }
       var used = false;
-      if (!client.wfwMode) {
+      if (!useWfw) {
         used = await tunnel.adapt(client, xh: user);
+        useWfw = client.wfwMode;
       }
       final cas = ref.read(casAuthProvider);
       // 认证根必须与当前通道一致：官方通道用 wfw 域，直连/隧道用裸 authserver。
       // 否则会拿 wfw 域的 Cookie 去建直连会话，续期完仍然判为未登录。
-      cas.setWfwMode(client.wfwMode);
-      if (client.wfwMode) {
+      cas.setWfwMode(useWfw);
+      if (useWfw) {
         cas.setProxyPort(null);
       } else if (used && tunnel.port != null) {
         cas.setProxyPort(tunnel.port, force: true);
@@ -524,7 +533,7 @@ class SessionNotifier extends Notifier<SessionState> {
         password: cred.password,
         captcha: '',
       );
-      if (client.wfwMode) {
+      if (useWfw) {
         await loginWithWfw(cookies);
       } else {
         await loginWithSso(cookies);

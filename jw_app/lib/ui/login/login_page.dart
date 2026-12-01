@@ -154,6 +154,8 @@ class _LoginPageState extends ConsumerState<LoginPage>
           .firstWhere((_) => true, orElse: () => null);
       if (!mounted) return;
       if (saved != null) {
+        ref.read(campusTunnelProvider).allowTunnel =
+            saved == LoginChannel.tunnel;
         setState(() => _channel = saved);
         AppLog.d('登录', '沿用上次连接方式：${saved.label}');
       }
@@ -214,28 +216,38 @@ class _LoginPageState extends ConsumerState<LoginPage>
       }),
     ]);
     if (!mounted) return;
-    // 校园网内与教务 WEBVPN 互斥：网关对教务路径一律 302 回裸域、不代理，
-    // 直连可达时把 WEBVPN 标为不可用，避免用户白走一轮多因子验证。
+    // 通道与网络环境互斥：
+    // - 校园网内直连可达：WEBVPN 无法代理教务，标为不可用；
+    // - 校外直连不可达：自动切到学校官方 WEBVPN（用户多半刚走出校园网）。
     final directProbe = _probe[LoginChannel.direct];
     final campus =
         directProbe?.ok == true && ((directProbe?.ms ?? 0) < 2000);
+    final wfwOk = _probe[LoginChannel.wfw]?.ok == true;
+    LoginChannel? auto;
     if (campus) {
       _probe[LoginChannel.wfw] = const _Probe(false, null, '校园网内不可用');
+      if (_channel == LoginChannel.wfw) auto = LoginChannel.direct;
+    } else if (wfwOk) {
+      _probe[LoginChannel.direct] = const _Probe(false, null, '校园网外不可用');
+      if (_channel == LoginChannel.direct) auto = LoginChannel.wfw;
     }
-    final switched = campus && _channel == LoginChannel.wfw;
     _probeAt = DateTime.now();
     setState(() {
       _probing = false;
-      if (switched) {
-        _channel = LoginChannel.direct;
-        _useWfw = false;
+      if (auto != null) {
+        _channel = auto;
+        _useWfw = auto == LoginChannel.wfw;
         _networkReady = false;
       }
     });
-    if (switched) {
-      unawaited(_persistChannel(LoginChannel.direct));
-      AppLog.d('登录', '校园网内 WEBVPN 不可用，连接方式自动切回直连');
-      _error = '检测到校园网，连接方式已切回「校园网直连」';
+    if (auto != null) {
+      unawaited(_persistChannel(auto));
+      ref.read(campusTunnelProvider).allowTunnel =
+          auto == LoginChannel.tunnel;
+      AppLog.d('登录', '连接方式随网络自动切换到：${auto.label}');
+      _error = auto == LoginChannel.wfw
+          ? '当前不在校园网，连接方式已切到「教务 WEBVPN」'
+          : '检测到校园网，连接方式已切回「校园网直连」';
     }
     _probeTick.value++;
     AppLog.d(
@@ -272,6 +284,8 @@ class _LoginPageState extends ConsumerState<LoginPage>
     if (c != LoginChannel.tunnel) {
       unawaited(ref.read(campusTunnelProvider).stop());
     }
+    // 只有选中「公网通道」才允许校外自动建隧道（隧道需白名单）
+    ref.read(campusTunnelProvider).allowTunnel = c == LoginChannel.tunnel;
     // 记住选择，下次进入默认沿用（仍可随时改）
     unawaited(_persistChannel(c));
     AppLog.d('登录', '连接方式：${c.label}');
@@ -289,6 +303,14 @@ class _LoginPageState extends ConsumerState<LoginPage>
   Future<void> _bootstrap() async {
     // 等连接方式从本地读完，再决定能不能自动续登
     await _channelLoad;
+    if (!mounted) return;
+    // 等一轮连通性探测：网络环境可能变了（离开校园网 / 回到校园网），
+    // 自动登录必须用当前网络真正可用的通道，避免拿直连去撞校外。
+    try {
+      await _probeChannels();
+    } catch (_) {
+      // 探测失败按当前选择继续，提交时还会再复核一次
+    }
     if (!mounted) return;
     if (await _maybeAutoLogin()) return;
     await _preload();
