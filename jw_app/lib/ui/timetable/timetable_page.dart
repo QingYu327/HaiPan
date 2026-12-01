@@ -315,7 +315,7 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
       found = c;
       break;
     }
-    AppLog.w(
+    AppLog.d(
       '提醒诊断',
       '课表定位${found == null ? '未找到' : '成功：${found.kcmc}'}'
           '（${target.logText}）',

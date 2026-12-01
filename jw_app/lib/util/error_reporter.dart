@@ -25,6 +25,9 @@ class ErrorReporter with WidgetsBindingObserver {
   static const String _kCount = 'report.count';
   static const String _kDevice = 'report.device';
 
+  /// 诊断类日志只在本地看，不参与上报：它们量大，会挤掉真正的错误
+  static const Set<String> _skipTags = {'提醒诊断', '学期回退'};
+
   final List<({int t, String level, String tag, String msg})> _pending = [];
   Timer? _timer;
   bool _attached = false;
@@ -40,6 +43,7 @@ class ErrorReporter with WidgetsBindingObserver {
   }
 
   void _collect(String level, String tag, String msg) {
+    if (_skipTags.contains(tag)) return;
     final text = msg.trim();
     if (text.isEmpty) return;
     // 同一模块同一内容只留一条，避免连续失败把 20 条名额占满

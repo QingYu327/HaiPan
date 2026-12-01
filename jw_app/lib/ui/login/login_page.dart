@@ -214,8 +214,29 @@ class _LoginPageState extends ConsumerState<LoginPage>
       }),
     ]);
     if (!mounted) return;
+    // 校园网内与教务 WEBVPN 互斥：网关对教务路径一律 302 回裸域、不代理，
+    // 直连可达时把 WEBVPN 标为不可用，避免用户白走一轮多因子验证。
+    final directProbe = _probe[LoginChannel.direct];
+    final campus =
+        directProbe?.ok == true && ((directProbe?.ms ?? 0) < 2000);
+    if (campus) {
+      _probe[LoginChannel.wfw] = const _Probe(false, null, '校园网内不可用');
+    }
+    final switched = campus && _channel == LoginChannel.wfw;
     _probeAt = DateTime.now();
-    setState(() => _probing = false);
+    setState(() {
+      _probing = false;
+      if (switched) {
+        _channel = LoginChannel.direct;
+        _useWfw = false;
+        _networkReady = false;
+      }
+    });
+    if (switched) {
+      unawaited(_persistChannel(LoginChannel.direct));
+      AppLog.d('登录', '校园网内 WEBVPN 不可用，连接方式自动切回直连');
+      _error = '检测到校园网，连接方式已切回「校园网直连」';
+    }
     _probeTick.value++;
     AppLog.d(
       '登录',
@@ -350,8 +371,11 @@ class _LoginPageState extends ConsumerState<LoginPage>
     if (ch == null) throw AuthException('请先选择连接方式');
     switch (ch) {
       case LoginChannel.direct:
-        // 每次提交前轻量复核：避免选了直连但已经离开校园网
-        if (!await tunnel.probeCampusNow()) {
+        // 每次提交前复核一次；刚刚探测过（60s 内）且可用时不再重复等 1.8s
+        final p = _probe[LoginChannel.direct];
+        final fresh = _probeAt != null &&
+            DateTime.now().difference(_probeAt!) < const Duration(seconds: 60);
+        if (!(fresh && p?.ok == true) && !await tunnel.probeCampusNow()) {
           throw AuthException('校园网直连不可用，请切换连接方式');
         }
         _useWfw = false;
@@ -363,6 +387,10 @@ class _LoginPageState extends ConsumerState<LoginPage>
         _networkReady = true;
         AppLog.d('登录', '通道选择：校园网直连');
       case LoginChannel.wfw:
+        // 校园网内网关不代理教务，选了也登不上：直接引导换直连
+        if (await tunnel.probeCampusNow()) {
+          throw AuthException('校园网内请使用「校园网直连」，教务 WEBVPN 仅在校园网外可用');
+        }
         _useWfw = true;
         cas.setWfwMode(true);
         cas.setProxyPort(null);
@@ -1032,6 +1060,16 @@ class _LoginPageState extends ConsumerState<LoginPage>
       child: InkWell(
         borderRadius: BorderRadius.circular(InkRadius.control),
         onTap: () {
+          // 已探测为不可用的通道直接拦下，避免白输账号密码 / 验证码
+          if (p?.ok == false) {
+            showInkNotice(
+              context,
+              '${p?.note ?? '当前不可用'}，请选择其他连接方式',
+              title: c.label,
+              tone: InkTone.warning,
+            );
+            return;
+          }
           _setChannel(c);
           Navigator.pop(context);
         },

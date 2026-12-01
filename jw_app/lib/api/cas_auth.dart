@@ -326,21 +326,31 @@ class CasAuthApi {
     }
     var finalUri = resp.realUri;
     var html = resp.data is String ? resp.data as String : '';
+    var status = resp.statusCode ?? 0;
     if (_wfwMode) {
-      final (uri, text, status) = await _followRedirects(resp);
+      final (uri, text, code) = await _followRedirects(resp);
       if (gen != _generation) {
         AppLog.d('登录', '登录页预检结果已过期（会话已清理），丢弃');
         return;
       }
       AppLog.d(
         '登录',
-        '官方通道预检逐跳落点：HTTP $status len=${text.length} @${_briefUri(uri.toString())}',
+        '官方通道预检逐跳落点：HTTP $code len=${text.length} @${_briefUri(uri.toString())}',
       );
       finalUri = uri;
       html = text;
+      status = code;
     }
-    // 认证中心会话未过期时，GET login 会直接带票据跳回教务
-    if (_isSessionLanding(finalUri)) {
+    // 认证中心会话未过期时，GET login 会直接带票据跳回教务。
+    // 精确判定：必须是 200 的教务页面，且不含密码框/密码盐；
+    // 官方通道下网关可能把请求 302 回同一地址（跳转环），这种情况不算已登录，
+    // 否则会拿一份早已失效的网关 Cookie 去当有效会话。
+    final landing = _isSessionLanding(finalUri) &&
+        status == 200 &&
+        html.isNotEmpty &&
+        !html.contains('pwdEncryptSalt') &&
+        !html.contains('id="pwdFromId"');
+    if (landing) {
       _prefetched = await _sessionCookies();
       _salt = '';
       _hidden.clear();

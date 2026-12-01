@@ -193,6 +193,23 @@ class CampusTunnel {
     return _port!;
   }
 
+  /// 等待复用隧道真正可用（本地监听 + 上游 WebSocket 建连）。
+  /// 供 901 重试前使用；失败不抛错，由调用方决定是否继续重试。
+  Future<void> waitReady({Duration timeout = const Duration(seconds: 6)}) async {
+    if (!isRunning) {
+      try {
+        await ensureStarted();
+      } catch (_) {
+        return;
+      }
+    }
+    try {
+      await _mux.whenReady().timeout(timeout);
+    } catch (_) {
+      // 复用不可用时回退单连接模式，交给真实请求判定
+    }
+  }
+
   Future<void> _start() async {
     final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     _server = server;
@@ -624,10 +641,12 @@ class _MuxTunnel {
     } catch (_) {}
   }
 
+  /// 等待当前复用连接可用（必要时建立一次）。
+  Future<bool> whenReady() => _ensure();
+
   Future<bool> _ensure() async {
     final ws = _ws;
-    if (ws != null && ws.readyState == WebSocket.open) return true;
-    final pending = _connecting;
+    if (ws != null && ws.readyState == WebSocket.open) return true;    final pending = _connecting;
     if (pending != null) {
       try {
         await pending;

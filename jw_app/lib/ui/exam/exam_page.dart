@@ -113,7 +113,7 @@ class _ExamPageState extends ConsumerState<ExamPage> {
         }
       }
     }
-    AppLog.w(
+    AppLog.d(
       '提醒诊断',
       '考试定位${found == null ? '未找到' : '成功：${found.kcmc}'}'
       '（${target.logText}）',

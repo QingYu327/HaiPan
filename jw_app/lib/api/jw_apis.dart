@@ -451,7 +451,7 @@ class AcademicApi {
           }
         }
       }
-      if (!got) AppLog.w('学业', '计划 $id 查询无数据');
+      if (!got) AppLog.d('学业', '计划 $id 查询无数据');
     }
 
     Future<void> worker(int lane) async {

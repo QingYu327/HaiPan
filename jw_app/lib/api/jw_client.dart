@@ -80,6 +80,9 @@ class JwClient {
   /// 连接失败兜底：启用校外通道后重试一次（由启动流程注入）
   Future<bool> Function()? onConnectionError;
 
+  /// 等待隧道真正可用（本地监听 + 上游就绪），用于 901 重试前的等待
+  Future<void> Function()? onTunnelWarm;
+
   JwClient() {
     dio.interceptors.add(
       InterceptorsWrapper(
@@ -127,17 +130,30 @@ class JwClient {
               }
             } catch (err) {
               AppLog.w('通道', '连接失败兜底未成功：$err');
-              // 隧道刚建立时上游可能还没就绪（本地代理会回 901）：
-              // 等一拍再试一次，避免首屏课表/考试在第一秒就判定失败。
-              final st =
-                  err is DioException ? err.response?.statusCode ?? 0 : 0;
-              if (st == 901) {
-                await Future<void>.delayed(const Duration(milliseconds: 900));
+              // 隧道刚建立时上游还没就绪，本地代理会回 901。
+              // 移动网络首连要 2~3s，固定 900ms 不够：改为等隧道真正就绪后重试。
+              var st = err is DioException ? err.response?.statusCode ?? 0 : 0;
+              for (var i = 0; st == 901 && i < 3; i++) {
+                final warm = onTunnelWarm;
+                if (warm != null) {
+                  try {
+                    await warm();
+                  } catch (_) {
+                    // 预热失败不影响重试
+                  }
+                }
+                await Future<void>.delayed(
+                  Duration(milliseconds: 600 * (i + 1)),
+                );
                 try {
                   final resp = await dio.fetch<dynamic>(e.requestOptions);
+                  AppLog.d('通道', '隧道就绪后重试成功（第 ${i + 1} 次）');
                   return handler.resolve(resp);
                 } catch (e2) {
-                  AppLog.w('通道', '隧道就绪后重试仍失败：$e2');
+                  st = e2 is DioException
+                      ? e2.response?.statusCode ?? 0
+                      : 0;
+                  AppLog.w('通道', '隧道就绪后重试仍失败（第 ${i + 1} 次）：$e2');
                 }
               }
             }

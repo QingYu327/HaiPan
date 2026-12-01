@@ -32,7 +32,7 @@ void autoFallbackTerm(WidgetRef ref, String scope) {
   if (ref.read(manualTermSelectionProvider(scope))) return; // 已手动选择
   final steps = _autoFallbackSteps[scope] ?? 0;
   if (steps >= _maxAutoFallbackSteps) {
-    AppLog.w('学期回退', '$scope 已连续回退 $steps 次仍无数据，停止自动回退');
+    AppLog.d('学期回退', '$scope 已连续回退 $steps 次仍无数据，停止自动回退');
     return;
   }
   final current = ref.read(termProvider(scope));
@@ -44,7 +44,7 @@ void autoFallbackTerm(WidgetRef ref, String scope) {
   if (idx < 0 || idx >= terms.length - 1) return; // 已是最早学期，不回退
   final earlier = terms[idx + 1];
   _autoFallbackSteps[scope] = steps + 1;
-  AppLog.w('学期回退', '$scope ${current.shortLabel} 无数据 → ${earlier.shortLabel}');
+  AppLog.d('学期回退', '$scope ${current.shortLabel} 无数据 → ${earlier.shortLabel}');
   WidgetsBinding.instance.addPostFrameCallback((_) {
     ref.read(termProvider(scope).notifier).state = earlier;
   });

@@ -250,7 +250,7 @@ class LessonNotifier {
     final last = s.lastAt == null
         ? '无'
         : '${_fmtMs(s.lastAt!)} ${s.lastTitle}';
-    AppLog.w(
+    AppLog.d(
       '提醒诊断',
       '$reason：通知${s.enabled ? '开' : '关'} · '
           '精确闹钟${s.exact ? '有' : '无'} · '
@@ -291,13 +291,13 @@ class LessonNotifier {
       final at = DateTime.fromMillisecondsSinceEpoch(
         (it['at'] as num).toInt(),
       );
-      AppLog.w(
+      AppLog.d(
         '提醒诊断',
         '$tag 将在 ${_fmtMs(at.millisecondsSinceEpoch)} 触发：'
             '${it['title']}（${it['body']}）',
       );
     }
-    if (soon.isEmpty) AppLog.w('提醒诊断', '$tag：未来 24 小时没有待触发提醒');
+    if (soon.isEmpty) AppLog.d('提醒诊断', '$tag：未来 24 小时没有待触发提醒');
   }
 
   /// 冷启动按缓存课表/考试重排一次，不依赖对应页面是否被打开

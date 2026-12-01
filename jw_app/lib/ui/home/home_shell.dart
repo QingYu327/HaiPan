@@ -87,7 +87,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
       if (!mounted) return;
       if (raw != null) {
         final target = NotifyTarget.fromMap(raw);
-        AppLog.w('提醒诊断', '通知点击 → ${target.logText}');
+        AppLog.d('提醒诊断', '通知点击 → ${target.logText}');
         ref.read(notifyTargetProvider.notifier).state = target;
         _pendingPage = target.page;
         _tryGo();

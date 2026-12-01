@@ -64,6 +64,8 @@ Future<void> _warmup(ProviderContainer container) async {
     }
     return tunnel.adapt(client, xh: xh);
   };
+  // 901（隧道未就绪）重试前先等复用连接建好，移动网络首连不再直接报错
+  client.onTunnelWarm = () => tunnel.waitReady();
   await Future.wait([
     AppLog.init(),
     BuildInfo.ensureLoaded(),
