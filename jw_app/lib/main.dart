@@ -64,7 +64,16 @@ Future<void> _warmup(ProviderContainer container) async {
     }
     // 隧道需要白名单：只有用户在登录页显式选择「公网通道」时才启用。
     // 其他情况返回 false，由会话层引导改用学校官方 WEBVPN 重新登录。
-    if (!tunnel.allowTunnel) return false;
+    if (!tunnel.allowTunnel) {
+      // 直连都连不上（多半是刚走出校园网）：交给会话层判定是否该提示换 WEBVPN，
+      // 否则用户只会看到「加载失败」而不知道该切通道。
+      if (!client.wfwMode) {
+        unawaited(
+          container.read(sessionProvider.notifier).handleChannelUnavailable(),
+        );
+      }
+      return false;
+    }
     return tunnel.adapt(client, xh: xh);
   };
   // 901（隧道未就绪）重试前先等复用连接建好，移动网络首连不再直接报错

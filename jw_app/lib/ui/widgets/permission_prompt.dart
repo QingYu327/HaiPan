@@ -25,15 +25,14 @@ Future<void> markPermissionPrompted() async {
 ///
 /// 国产 ROM 上连续拉起多个系统页面会互相打断（后一个把前一个顶掉，甚至直接
 /// 回到 App），所以改成一次只弹一个：授权完成并返回 App 后，再问下一项。
-/// 顺序：通知 → 精确闹钟 → 电池优化 →（MIUI）自启动。
+/// 只索取两项：通知（显示提醒）→（MIUI）自启动（清理后台后仍能提醒）。
 Future<void> showPermissionPrompt(BuildContext context) async {
   final go = await showInkDialog(
     context,
     title: '开启必要权限',
-    message: '为了准点提醒上课与考试，需要以下授权：\n'
+    message: '为了准点提醒上课与考试，只需要两项授权：\n'
         '· 通知：显示提醒\n'
-        '· 精确闹钟：到点准时触发\n'
-        '· 电池优化白名单：后台不被系统拦截\n\n'
+        '· 自启动：清理后台后仍能提醒\n\n'
         '会一项一项来：完成当前授权并返回 App 后，再继续下一项。'
         '也可以稍后在「设置 → 权限与后台运行」中重新授权。',
     cancelText: '稍后',
@@ -46,7 +45,7 @@ Future<void> showPermissionPrompt(BuildContext context) async {
   final result = <String, bool>{};
 
   // 1) 通知
-  var st = await LessonNotifier.status();
+  final st = await LessonNotifier.status();
   if (!context.mounted) return;
   if (st.enabled) {
     result['notifications'] = true;
@@ -69,67 +68,11 @@ Future<void> showPermissionPrompt(BuildContext context) async {
     if (!context.mounted) return;
   }
 
-  // 2) 精确闹钟
-  st = await LessonNotifier.status();
-  if (!context.mounted) return;
-  if (st.exact) {
-    result['exact'] = true;
-  } else {
-    final open = await showInkDialog(
-      context,
-      title: '第 2 步 · 精确闹钟',
-      message: '未授予时，系统会把提醒延后到省电窗口，可能错过上课时间。',
-      cancelText: '跳过',
-      confirmText: '去授权',
-    );
-    if (open) {
-      await LessonNotifier.requestExactAlarm();
-      await _awaitReturn();
-      if (!context.mounted) return;
-      result['exact'] = await _poll(
-        () async => (await LessonNotifier.status()).exact,
-        timeout: const Duration(seconds: 8),
-      );
-    }
-  }
-
-  // 3) 电池优化白名单
-  st = await LessonNotifier.status();
-  if (!context.mounted) return;
-  if (!st.batteryRestricted) {
-    result['battery'] = true;
-  } else {
-    final open = await showInkDialog(
-      context,
-      title: '第 3 步 · 电池优化',
-      message: '把「海畔」加入电池优化白名单，切到后台后提醒才不会被系统冻结。',
-      cancelText: '跳过',
-      confirmText: '去设置',
-    );
-    if (open) {
-      final opened = await LessonNotifier.requestBatteryOpt();
-      if (!opened && context.mounted) {
-        // 系统页面没打开时不能假装进行中，直接给出可照做的路径
-        showInkToast(
-          context,
-          '没能打开系统页面：请到「设置 → 省电与电池 → 应用省电策略」把「海畔」设为「无限制」',
-          error: true,
-        );
-      }
-      await _awaitReturn();
-      if (!context.mounted) return;
-      result['battery'] = await _poll(
-        () async => !(await LessonNotifier.status()).batteryRestricted,
-        timeout: const Duration(seconds: 8),
-      );
-    }
-  }
-
-  // 4) 自启动（仅 MIUI 有稳定的独立入口）
+  // 2) 自启动（仅 MIUI 有稳定的独立入口）
   if (await LessonNotifier.autoStartSupported() && context.mounted) {
     final open = await showInkDialog(
       context,
-      title: '第 4 步 · 自启动',
+      title: '第 2 步 · 自启动',
       message: '小米/红米需要在「自启动」里允许「海畔」，否则清理后台后提醒会失效。',
       cancelText: '跳过',
       confirmText: '去设置',
@@ -143,8 +86,6 @@ Future<void> showPermissionPrompt(BuildContext context) async {
   if (!context.mounted) return;
   final missing = [
     if (result['notifications'] == false) '通知',
-    if (result['exact'] == false) '精确闹钟',
-    if (result['battery'] == false) '电池优化',
   ];
   AppLog.d('权限', '分步授权结果 $result');
   AppLog.feature(

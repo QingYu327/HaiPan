@@ -130,28 +130,6 @@ class LessonNotifier {
     }
   }
 
-  /// 打开「精确闹钟」授权页（Android 12+ 未授权时提醒可能延迟）
-  static Future<void> requestExactAlarm() async {
-    if (!kIsWeb && Platform.isAndroid) {
-      try {
-        await _ch.invokeMethod('requestExactAlarm');
-      } catch (_) {
-        // 系统设置不可用时忽略
-      }
-    }
-  }
-
-  /// 打开「电池优化白名单」授权页（国产 ROM 后台限制可能导致提醒不触发）。
-  /// 返回 false 表示系统页面没能打开（例如 MIUI 丢弃了标准 Intent）。
-  static Future<bool> requestBatteryOpt() async {
-    if (kIsWeb || !Platform.isAndroid) return false;
-    try {
-      return await _ch.invokeMethod<bool>('requestBatteryOpt') ?? false;
-    } catch (_) {
-      return false;
-    }
-  }
-
   /// 打开 ROM 的「自启动」管理页（MIUI 可用，其他 ROM 回退到应用详情）
   static Future<void> openAutoStart() async {
     if (!kIsWeb && Platform.isAndroid) {

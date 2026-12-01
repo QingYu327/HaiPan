@@ -590,7 +590,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           // 权限被跳过/误关时可以在这里重新走一遍一键授权
           InkSettingTile(
             title: '权限与后台运行',
-            subtitle: '通知、精确闹钟、电池优化白名单',
+            subtitle: '通知、自启动',
             icon: AppIcons.shieldCheck,
             iconTone: InkTone.info,
             trailing: Text(

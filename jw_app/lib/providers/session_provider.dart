@@ -147,7 +147,7 @@ class SessionNotifier extends Notifier<SessionState> {
     if (state.status != SessionStatus.loggedIn) return;
     // 探测本身因超时/网关 5xx 失败时，先别急着判「登录过期」：
     // 这时弹续期只会把用户赶去走多因子，而网络恢复后心跳多半能自己接上。
-    if (!_expiredConfirmed()) return;
+    if (!await _expiredConfirmed()) return;
     AppLog.w('会话', '两条通道的会话都已失效，保留主页面并提示续期');
     state = state.copyWith(
       status: SessionStatus.loggedOut,
@@ -159,15 +159,47 @@ class SessionNotifier extends Notifier<SessionState> {
   /// 会话探测连续因网络异常失败的次数（判定「过期」前的容忍窗口）
   int _netFailStreak = 0;
 
+  /// 连接层发现「教务根本连不上」时的入口（例如刚走出校园网）。
+  ///
+  /// 业务请求遇到 connectionError 不会走 onSessionExpired，界面只会显示
+  /// 「加载失败」，用户不知道要换通道。这里统一转成一次自愈：
+  /// 能复用别的通道就静默恢复，不能就提示改用 WEBVPN。
+  DateTime? _lastChannelIssueAt;
+
+  Future<void> handleChannelUnavailable() async {
+    final at = _lastChannelIssueAt;
+    if (at != null &&
+        DateTime.now().difference(at) < const Duration(seconds: 30)) {
+      return;
+    }
+    _lastChannelIssueAt = DateTime.now();
+    await _recoverAfterExpired();
+  }
+
   /// 是否确认「真的过期」。
   ///
   /// 探针失败可能是网关瞬时 5xx 或移动网络抖动（实测网关会偶发 502，
   /// 同一时刻业务请求仍能 200）。这类情况只累计次数，连续 3 次
   /// （心跳 5 分钟一轮，约 15 分钟）才认定过期，避免误弹「登录已过期」。
-  bool _expiredConfirmed() {
-    if (!ref.read(jwClientProvider).lastProbeNetworkError) {
+  /// 例外：移动数据下走的是校园直连时，教务 443 本来就不可达——
+  /// 那是「需要换 WEBVPN」，不是网络抖动，必须立刻提示用户。
+  Future<bool> _expiredConfirmed() async {
+    final client = ref.read(jwClientProvider);
+    if (!client.lastProbeNetworkError) {
       _netFailStreak = 0;
       return true;
+    }
+    if (!client.wfwMode) {
+      var cellular = false;
+      try {
+        cellular = await NetworkInfo.isCellularOnly();
+      } catch (_) {
+        // 判断失败按抖动处理
+      }
+      if (cellular) {
+        _netFailStreak = 0;
+        return true;
+      }
     }
     _netFailStreak += 1;
     AppLog.w('会话', '会话探测网络异常（连续 $_netFailStreak 次），暂不判定过期');
@@ -424,7 +456,8 @@ class SessionNotifier extends Notifier<SessionState> {
           AppLog.d('会话', '后台握手异常，但已切到可用通道');
           return;
         }
-        if (state.status == SessionStatus.loggedIn && _expiredConfirmed()) {
+        if (state.status == SessionStatus.loggedIn &&
+            await _expiredConfirmed()) {
           AppLog.w('会话', '离开校园网且无可复用会话，提示改用 WEBVPN 登录');
           state = state.copyWith(
             status: SessionStatus.loggedOut,
@@ -443,7 +476,7 @@ class SessionNotifier extends Notifier<SessionState> {
       AppLog.d('会话', '后台握手失败，但会话已自动恢复');
       return;
     }
-    if (state.status == SessionStatus.loggedIn && _expiredConfirmed()) {
+    if (state.status == SessionStatus.loggedIn && await _expiredConfirmed()) {
       AppLog.w('会话', '两条通道都无法恢复，保留主页面并提示续期');
       state = state.copyWith(
         status: SessionStatus.loggedOut,

@@ -215,35 +215,21 @@ class _ReminderDiagState extends State<_ReminderDiag> {
           ],
           if (s != null && s.enabled && !s.exact) ...[
             const SizedBox(height: InkSpacing.m),
-            InkBanner(
-              message: '未授予精确闹钟，提醒可能被系统延后',
+            const InkBanner(
+              message: '当前系统未授予精确闹钟，提醒可能被系统延后（无需手动授权，仅作诊断）',
               tone: InkTone.warning,
               icon: AppIcons.warning,
-              action: TextButton(
-                onPressed: LessonNotifier.requestExactAlarm,
-                child: const Text('去授权'),
-              ),
             ),
           ],
           if (s != null && s.batteryRestricted) ...[
             const SizedBox(height: InkSpacing.m),
             InkBanner(
-              message: '未加入电池优化白名单，系统可能在后台拦截提醒；'
-                  'MIUI 还需允许「自启动」',
+              message: '电池优化未白名单（仅诊断）。App 只在「通知 + 自启动」两项上请求授权',
               tone: InkTone.warning,
               icon: AppIcons.warning,
-              action: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextButton(
-                    onPressed: LessonNotifier.requestBatteryOpt,
-                    child: const Text('去设置'),
-                  ),
-                  TextButton(
-                    onPressed: LessonNotifier.openAutoStart,
-                    child: const Text('自启动'),
-                  ),
-                ],
+              action: TextButton(
+                onPressed: LessonNotifier.openAutoStart,
+                child: const Text('自启动'),
               ),
             ),
           ],

@@ -417,6 +417,26 @@ class _LoginPageState extends ConsumerState<LoginPage>
         final fresh = _probeAt != null &&
             DateTime.now().difference(_probeAt!) < const Duration(seconds: 60);
         if (!(fresh && p?.ok == true) && !await tunnel.probeCampusNow()) {
+          // 校园网直连不可用（多半是刚走出校园网、或在校园网边缘）：
+          // 官方 WEBVPN 可用时直接接管，不要让用户退回去手选通道。
+          if (_probe[LoginChannel.wfw]?.ok == true) {
+            _channel = LoginChannel.wfw;
+            _useWfw = true;
+            cas.setWfwMode(true);
+            cas.setProxyPort(null);
+            client.clearProxy();
+            await tunnel.stop();
+            await WebViewProxy.clear();
+            _networkReady = true;
+            unawaited(_persistChannel(LoginChannel.wfw));
+            AppLog.w('登录', '校园网直连不可用，已自动切换到教务 WEBVPN');
+            if (mounted) {
+              setState(() => _error = '校园网直连不可用，已自动切换到「教务 WEBVPN」');
+            }
+            return;
+          }
+          // 云端日志里出现过这条：用户被迫手动重选通道
+          AppLog.w('登录', '登录失败：校园网直连不可用，请切换连接方式');
           throw AuthException('校园网直连不可用，请切换连接方式');
         }
         _useWfw = false;
