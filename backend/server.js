@@ -90,6 +90,29 @@ try {
   fs.mkdirSync(LOG_DIR, { recursive: true });
 } catch (_) {}
 
+// ---- 故障日志：客户端 W/E 级日志的本地副本（Cloudflare Worker 之外的双端备份）----
+const FAULT_DIR = path.join(DATA_DIR, 'faults');
+const FAULT_KEEP_DAYS = Number(process.env.FAULT_KEEP_DAYS || 30);
+try {
+  fs.mkdirSync(FAULT_DIR, { recursive: true });
+} catch (_) {}
+
+let faultDay = '';
+
+function pruneFaults() {
+  try {
+    const now = Date.now();
+    for (const f of fs.readdirSync(FAULT_DIR)) {
+      const m = /^faults-(\d{4}-\d{2}-\d{2})\.jsonl$/.exec(f);
+      if (!m) continue;
+      const t = new Date(`${m[1]}T00:00:00`).getTime();
+      if (now - t > FAULT_KEEP_DAYS * 86400000) {
+        fs.unlinkSync(path.join(FAULT_DIR, f));
+      }
+    }
+  } catch (_) {}
+}
+
 let logDay = '';
 
 function dayKey(d) {
@@ -334,6 +357,8 @@ function verifySignature(xh, data, signatureB64) {
 const RATE = {
   'device/register': { ipMinute: 120, ipDay: 2000, keyMinute: 10, keyDay: 40 },
   'auth/challenge': { ipMinute: 600, ipDay: 20000, keyMinute: 10, keyDay: 120 },
+  // 故障日志：客户端自己控「每设备每天 2 次」，这里只防刷
+  report: { ipMinute: 60, ipDay: 600, keyMinute: 12, keyDay: 60 },
 };
 const rateHits = new Map();
 
@@ -411,6 +436,46 @@ async function handle(req, res) {
   pruneAuth();
   const now = Date.now();
   pruneRate(now);
+
+  // ---- 公共：故障日志上报（匿名）----
+  // 客户端同时上报 Cloudflare Worker 与本机，任一端成功即可；
+  // 这里落盘到 data/faults/faults-YYYY-MM-DD.jsonl，避免只有一个副本。
+  if (url.pathname === '/report' && req.method === 'POST') {
+    const body = await readBody(req);
+    const rows = Array.isArray(body.bundle) ? body.bundle.slice(0, 20) : [];
+    const items = rows
+      .map((x) => ({
+        t: Number(x && x.t) || now,
+        lv: String((x && x.lv) || 'E').slice(0, 4),
+        s: String((x && x.s) || '').slice(0, 400),
+        m: String((x && x.m) || '').slice(0, 600),
+      }))
+      .filter((x) => x.m);
+    if (!items.length) return send(res, 200, { ok: false, error: 'empty' });
+    const xh = String(body.xh || '').trim();
+    if (/^\d{6,20}$/.test(xh)) req.__xh = xh;
+    if (rateLimited('report', req, xh, now)) {
+      return send(res, 429, { error: 'rate_limited' });
+    }
+    const day = dayKey(new Date(now));
+    const meta = {
+      v: String(body.version || '').slice(0, 24),
+      d: String(body.device || '').slice(0, 16),
+      xh: /^\d{6,20}$/.test(xh) ? xh : '',
+    };
+    const text = items.map((x) => JSON.stringify({ ...x, ...meta })).join('\n') + '\n';
+    try {
+      fs.appendFileSync(path.join(FAULT_DIR, `faults-${day}.jsonl`), text, 'utf8');
+      if (day !== faultDay) {
+        faultDay = day;
+        pruneFaults();
+      }
+    } catch (e) {
+      logLine('WARN', `fault write failed: ${e.message}`);
+    }
+    logLine('INFO', `fault report n=${items.length} ip=${clientIp(req)}`);
+    return send(res, 200, { ok: true, n: items.length });
+  }
 
   // ---- 引导：登记设备公钥（合法学号即可，用于使用统计）----
   if (url.pathname === '/device/register') {
@@ -600,6 +665,32 @@ async function handle(req, res) {
     const allowed = listOf(cfgKey(feature, 'allow')).includes(xh);
     // 不回显学号，只返回判定结果
     return send(res, 200, { allowed, feature });
+  }
+
+  // ---- /faults（仅管理员）：读取本机留存的故障日志副本 ----
+  if (url.pathname === '/faults' && req.method === 'GET') {
+    if (!isAdmin) return send(res, 403, { ok: false, error: 'unauthorized' });
+    const raw = String(url.searchParams.get('day') || '').trim();
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : dayKey(new Date());
+    const file = path.join(FAULT_DIR, `faults-${day}.jsonl`);
+    let lines = [];
+    try {
+      if (fs.existsSync(file)) {
+        lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).slice(-500);
+      }
+    } catch (_) {}
+    return send(res, 200, {
+      ok: true,
+      day,
+      count: lines.length,
+      lines: lines.map((l) => {
+        try {
+          return JSON.parse(l);
+        } catch (_) {
+          return { m: l };
+        }
+      }),
+    });
   }
 
   // ---- /notes（仅管理员会话）：学号备注，便于区分同号段用户 ----

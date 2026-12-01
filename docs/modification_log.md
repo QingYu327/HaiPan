@@ -11,6 +11,39 @@
 > 6. 遗留问题与下一步。
 > 新批次写在最上方（最新在前）。
 
+## 2026-12-01 · Batch145：故障日志双端备份（Worker + NAS）+ 真机重装 debug
+
+### 1. 后端：NAS 端新增故障日志落地（`backend/server.js`）
+- `FAULT_DIR = $DATA_DIR/faults`，`FAULT_KEEP_DAYS`（默认 30）按天文件 `faults-YYYY-MM-DD.jsonl` 自动清理。
+- 新增公共路由 `POST /report`（在 `/device/register` 之前，**不要求会话**，否则崩溃日志反而上不来）：
+  只截取 `body.bundle` 前 20 条，清洗为 `{t,lv,s,m}`，按 `RATE.report`（ip 60/分、600/天；key 12/分、60/天）限流，
+  追加写按天文件后回 `{ok:true,n}`。
+- 新增管理员路由 `GET /faults?day=YYYY-MM-DD`（`isAdmin`），读当天文件最后 500 行并解析为 JSON 返回。
+- 原因：此前故障日志只有 Cloudflare Worker 一份，单点丢失就查不到现场；NAS 是自托管、盘上可见的最后一道备份。
+
+### 2. 客户端：一次上报写两处（`jw_app/lib/api/usage_api.dart`）
+- `reportFaults` 改为 `Future.wait` 同时 POST 到 Worker（`gdouapi.cjhong.top`）与 NAS（`ServerConfig.apiBase`），任一成功即视为成功。
+- 失败分支只记 `AppLog.d`（**D 级**），避免「上报失败」再产生 W/E 日志形成上报回环。
+- `error_reporter.dart` 注释同步为「双端备份」。
+
+### 3. 部署与验证（NAS `192.168.6.137`）
+- 备份 `server.js.bak-faultlog` → 上传 → `docker compose up -d --build`；`node --check` 通过。
+- 验证：`/health` → `{"ok":true}`；`POST /report` → `{"ok":true,"n":1}`；
+  `data/faults/faults-2026-12-01.jsonl` 出现 `{"lv":"E","s":"双端校验",…}` 记录。
+
+### 4. 真机：debug 包重装成功（MIUI 拦截的真正原因）
+- 现象：`adb install` 一直 `INSTALL_FAILED_USER_RESTRICTED: Install canceled by user`，
+  但 logcat 显示 `com.miui.permcenter.install.AdbInstallActivity` 被拉起后 **74ms 内自行结束**。
+- 结论：**MIUI 只拦截「流式安装（Streamed Install）」**，与签名、UserManager 限制无关
+  （`dumpsys user` 的 Restrictions 为 none，`adb_install_need_confirm` 也无决定性影响）。
+- 有效解法：`adb install --no-streaming -r -d app-debug.apk` → `Performing Push Install` → `Success`。
+  以后真机装包一律加 `--no-streaming`，不再需要手动点安装。
+- 顺带记录：开发者选项里的「USB安装」开关坐标 `(600,455)`（点 `(1050,455)` 命中不到开关热区）。
+- 结果：`versionCode=4202 / versionName=1.0.4`，冷启动进入引导页正常。
+
+### 遗留
+- 「双端上报」在真机上尚无 W/E 日志触发，待出现自然故障或触发一次失败请求后核对 NAS `faults-*.jsonl`。
+
 ## 2026-12-01 · Batch144：发布补丁包 v1.0.4+4202（versionName 不变）
 
 ### 版本与构建

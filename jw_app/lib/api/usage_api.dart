@@ -670,27 +670,44 @@ class UsageTracker {
     }
   }
 
-  /// 故障日志上报到 Cloudflare Worker（未配置 Worker 时静默跳过）。
+  /// 故障日志上报：Cloudflare Worker 与本机（NAS）**各写一份**。
+  /// 任一端成功即视为已上报；两端都失败才留在内存等下一次窗口。
   /// 只上报已脱敏的 W/E 级日志，且由调用方控制「每设备每天 ≤2 次」。
   static Future<bool> reportFaults({
     required String device,
     required List<Map<String, dynamic>> bundle,
   }) async {
-    if (workerBase.isEmpty || bundle.isEmpty) return false;
+    if (bundle.isEmpty) return false;
+    final payload = <String, dynamic>{
+      'version': BuildInfo.label,
+      'device': device,
+      'bundle': bundle,
+    };
+    final results = await Future.wait([
+      _postFaults(_worker, workerBase, payload),
+      _postFaults(_plain, _backendUrl, payload),
+    ]);
+    return results.contains(true);
+  }
+
+  static Future<bool> _postFaults(
+    Dio dio,
+    String base,
+    Map<String, dynamic> payload,
+  ) async {
+    final url = base.trim();
+    if (url.isEmpty) return false;
     try {
-      final r = await _worker.post<dynamic>(
-        '$workerBase/report',
-        data: {
-          'version': BuildInfo.label,
-          'device': device,
-          'bundle': bundle,
-        },
+      final r = await dio.post<dynamic>(
+        '$url/report',
+        data: payload,
         options: Options(contentType: Headers.jsonContentType),
       );
       final d = r.data;
       return d is Map && d['ok'] == true;
     } catch (e) {
-      AppLog.w('上报', '故障上报失败：$e');
+      // 只能用 D 级：W/E 会被 ErrorReporter 再收一次，变成上报回环
+      AppLog.d('上报', '故障日志写入 $url 失败：$e');
       return false;
     }
   }
