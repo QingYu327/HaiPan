@@ -268,6 +268,10 @@ class _LoginPageState extends ConsumerState<LoginPage>
       _triedTunnel = false;
       _useWfw = c == LoginChannel.wfw;
     });
+    // 选了官方通道或直连就把隧道停掉：两条通道不同时跑，避免流量与端口互扰
+    if (c != LoginChannel.tunnel) {
+      unawaited(ref.read(campusTunnelProvider).stop());
+    }
     // 记住选择，下次进入默认沿用（仍可随时改）
     unawaited(_persistChannel(c));
     AppLog.d('登录', '连接方式：${c.label}');
@@ -382,6 +386,8 @@ class _LoginPageState extends ConsumerState<LoginPage>
         cas.setWfwMode(false);
         cas.setProxyPort(null);
         client.clearProxy();
+        // 校园网直连不需要隧道：把可能已经跑起来的隧道停掉，省流量与电量
+        await tunnel.stop();
         await client.disableWfw();
         await WebViewProxy.clear();
         _networkReady = true;
@@ -395,6 +401,8 @@ class _LoginPageState extends ConsumerState<LoginPage>
         cas.setWfwMode(true);
         cas.setProxyPort(null);
         client.clearProxy();
+        // 官方通道全程走 wfw 反代，不再保留本地隧道（两条通道不并存）
+        await tunnel.stop();
         await WebViewProxy.clear();
         _networkReady = true;
         AppLog.d('登录', '通道选择：教务 WEBVPN');
