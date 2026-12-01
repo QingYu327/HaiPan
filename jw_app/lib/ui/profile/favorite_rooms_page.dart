@@ -109,7 +109,6 @@ class _FavoriteRoomsPageState extends ConsumerState<FavoriteRoomsPage> {
   // 结果内快速筛选（不发请求，纯本地过滤）
   bool _onlyFree = false;
   String _buildingFilter = ''; // '' = 全部楼栋
-  bool _expandAll = false; // 所有楼栋一起展开，便于横向对比
   final _resultCtrl = TextEditingController();
 
   static String _buildingOf(EmptyRoom r) =>
@@ -139,26 +138,6 @@ class _FavoriteRoomsPageState extends ConsumerState<FavoriteRoomsPage> {
     final entries = map.entries.toList()
       ..sort((a, b) => _naturalCompare(a.key, b.key));
     return Map.fromEntries(entries);
-  }
-
-  /// 结果头部的一句话条件摘要：滚动到下面后还能知道查的是哪个时段。
-  /// 栋数不放在这里——下方楼栋胶囊已经带了数量，挤在一行反而看不清。
-  String _resultSummary(int count) {
-    final weeks = _weeks.toList()..sort();
-    final weekText = weeks.length == 1
-        ? '第 ${weeks.first} 周'
-        : weeks.length == 2
-            ? '第 ${weeks[0]}、${weeks[1]} 周'
-            : '${weeks.length} 个周次';
-    const dayChars = ['一', '二', '三', '四', '五', '六', '日'];
-    final days = _weekdays.toList()..sort();
-    final dayText = days.length == 1
-        ? '周${dayChars[days.first - 1]}'
-        : '${days.length} 天';
-    final jcs = _jcds.toList()..sort();
-    final jcText = jcs.length == 1 ? '第 ${jcs.first} 节' : '${jcs.length} 个节次';
-    return '$weekText · $dayText · $jcText · $count 间'
-        '${_unionUsed ? ' · 已合并时段' : ''}';
   }
 
   /// 按教学楼分组，组内按教室名自然排序（102 在 99 之后）
@@ -327,7 +306,6 @@ class _FavoriteRoomsPageState extends ConsumerState<FavoriteRoomsPage> {
       _unionUsed = false;
       // 新一批结果沿用旧的楼栋筛选会让人以为「没结果」，一并复位
       _buildingFilter = '';
-      _expandAll = false;
     });
     final sw = Stopwatch()..start();
     try {
@@ -913,36 +891,15 @@ class _FavoriteRoomsPageState extends ConsumerState<FavoriteRoomsPage> {
                       Text('该时段暂无空闲教室', style: context.tsBodyStrong),
                       const SizedBox(height: InkSpacing.xs),
                       Text(
-                        '请扩大周次/星期/节次的选择后重试'
-                        '（多选会要求“同时空闲”，若仍无结果请尝试仅选单一周次/星期/节次）。',
+                        '试试把周次、星期、节次各只选一项',
                         textAlign: TextAlign.center,
-                        style: context.tsCaption,
+                        style: context.tsSecondary,
                       ),
                     ],
                   ),
                 ),
               ] else ...[
-                InkSectionHeader(
-                  title: '空闲教室',
-                  subtitle: _resultSummary(filtered.length),
-                  subtitleStyle: context.tsSecondary,
-                  trailing: TextButton.icon(
-                    onPressed: () => setState(() => _expandAll = !_expandAll),
-                    style: TextButton.styleFrom(
-                      foregroundColor: context.scheme.primary,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: InkSpacing.s,
-                      ),
-                      minimumSize: const Size(0, 32),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    icon: Icon(
-                      _expandAll ? AppIcons.unfoldLess : AppIcons.unfoldMore,
-                      size: 16,
-                    ),
-                    label: Text(_expandAll ? '收起' : '展开'),
-                  ),
-                ),
+                InkSectionHeader(title: '空闲教室'),
                 // 结果内快速筛选：本地过滤，不重新请求教务
                 InkCard(
                   padding: const EdgeInsets.fromLTRB(
@@ -1029,16 +986,13 @@ class _FavoriteRoomsPageState extends ConsumerState<FavoriteRoomsPage> {
                 else
                   for (final e in grouped.entries)
                     _BuildingGroup(
-                      // 筛选 / 展开状态变化时重建，保证 initiallyExpanded 生效
-                      key: ValueKey(
-                        '${e.key}-${filtering ? 'f' : 'n'}-${_expandAll ? 'e' : 'c'}',
-                      ),
+                      // 筛选状态变化时重建，保证 initiallyExpanded 生效
+                      key: ValueKey('${e.key}-${filtering ? 'f' : 'n'}'),
                       name: e.key,
                       rooms: e.value,
-                      // 有筛选或点了「展开」时全部展开，否则只展开第一栋
-                      initiallyExpanded: filtering ||
-                          _expandAll ||
-                          e.key == grouped.keys.first,
+                      // 有筛选时全部展开，否则只展开第一栋
+                      initiallyExpanded:
+                          filtering || e.key == grouped.keys.first,
                       isFav: (r) => _favRooms.any((f) => _sameRoom(f, r)),
                       onFav: _toggleFav,
                     ),

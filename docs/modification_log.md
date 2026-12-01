@@ -11,6 +11,32 @@
 > 6. 遗留问题与下一步。
 > 新批次写在最上方（最新在前）。
 
+## 2026-12-01 · Batch149：空教室结果区去冗余（删展开按钮 / 删灰色小字）+ 正式包装机
+
+### 1. 新约定（已写入项目记忆）
+- **页面禁止随手加灰色说明小字**：除必须的步骤讲解与操作指引外，不用 caption 级小字补充解释；
+  能用控件本身（标签、芯片、计数）表达的就不要另加一行文字。
+
+### 2. 改动
+- 删除结果头右侧的「展开 / 收起」按钮：教室卡片本身就是 `ExpansionTile`，点卡片即可展开，
+  多一个全局开关属于重复功能。连带删除 `_expandAll` 状态、`AppIcons.unfoldMore/unfoldLess`，
+  `_BuildingGroup` 的 key 与 `initiallyExpanded` 回到「筛选中展开、否则只展开第一栋」。
+- 删除结果头的条件摘要小字（`_resultSummary`），`InkSectionHeader` 临时加的 `subtitleStyle` 参数一并回退。
+- 空状态提示从两行长文案压成一句「试试把周次、星期、节次各只选一项」。
+- 保留上一轮的有效改动：楼栋快捷筛选胶囊（带数量）、教室名去楼栋前缀、星标按钮 34×30、行间距收紧。
+
+### 3. 正式包（未上传 Release）
+- `flutter build apk --release --target-platform android-arm64 --build-number=4202`
+- `aapt dump badging`：`versionCode='4202' versionName='1.0.4'`，34.3MB，
+  SHA-256 `AE395671C4322B5EC7112E7824116DE206224091B7EA3EF64B4AEBA2B26D8E4C`。
+- 装机：正式签名与 debug 不同，必须先 `adb uninstall`（**App 数据被清空，需要重新登录**），
+  再 `adb install --no-streaming`；第一次仍报 `INSTALL_FAILED_USER_RESTRICTED`，原样重试一次即成功。
+- 覆核：`versionCode=4202 / versionName=1.0.4`，冷启动进入引导页正常。
+
+### 遗留
+- 本包已包含 Batch145~149 全部代码，但**未上传 GitHub Release**；
+  `v1.0.4+4202` 资产保持原样，随下次功能版本统一出包。
+
 ## 2026-12-01 · Batch148：空教室页视觉对齐 + 结果浏览优化
 
 ### 1. 周次下拉与原有控件对齐
