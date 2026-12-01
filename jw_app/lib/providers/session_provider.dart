@@ -145,15 +145,9 @@ class SessionNotifier extends Notifier<SessionState> {
       return;
     }
     if (state.status != SessionStatus.loggedIn) return;
-    // 探测本身因超时/连不上失败时，先别急着判「登录过期」：
+    // 探测本身因超时/网关 5xx 失败时，先别急着判「登录过期」：
     // 这时弹续期只会把用户赶去走多因子，而网络恢复后心跳多半能自己接上。
-    // 连续失败 3 次（约 15 分钟）才认账，避免把真实过期一直盖住。
-    if (ref.read(jwClientProvider).lastProbeNetworkError) {
-      _netFailStreak += 1;
-      AppLog.w('会话', '会话探测网络异常（连续 $_netFailStreak 次），暂不判定过期');
-      if (_netFailStreak < 3) return;
-    }
-    _netFailStreak = 0;
+    if (!_expiredConfirmed()) return;
     AppLog.w('会话', '两条通道的会话都已失效，保留主页面并提示续期');
     state = state.copyWith(
       status: SessionStatus.loggedOut,
@@ -164,6 +158,21 @@ class SessionNotifier extends Notifier<SessionState> {
 
   /// 会话探测连续因网络异常失败的次数（判定「过期」前的容忍窗口）
   int _netFailStreak = 0;
+
+  /// 是否确认「真的过期」。
+  ///
+  /// 探针失败可能是网关瞬时 5xx 或移动网络抖动（实测网关会偶发 502，
+  /// 同一时刻业务请求仍能 200）。这类情况只累计次数，连续 3 次
+  /// （心跳 5 分钟一轮，约 15 分钟）才认定过期，避免误弹「登录已过期」。
+  bool _expiredConfirmed() {
+    if (!ref.read(jwClientProvider).lastProbeNetworkError) {
+      _netFailStreak = 0;
+      return true;
+    }
+    _netFailStreak += 1;
+    AppLog.w('会话', '会话探测网络异常（连续 $_netFailStreak 次），暂不判定过期');
+    return _netFailStreak >= 3;
+  }
 
   /// 网络环境切换后的会话自愈。
   ///
@@ -415,7 +424,7 @@ class SessionNotifier extends Notifier<SessionState> {
           AppLog.d('会话', '后台握手异常，但已切到可用通道');
           return;
         }
-        if (state.status == SessionStatus.loggedIn) {
+        if (state.status == SessionStatus.loggedIn && _expiredConfirmed()) {
           AppLog.w('会话', '离开校园网且无可复用会话，提示改用 WEBVPN 登录');
           state = state.copyWith(
             status: SessionStatus.loggedOut,
@@ -434,7 +443,7 @@ class SessionNotifier extends Notifier<SessionState> {
       AppLog.d('会话', '后台握手失败，但会话已自动恢复');
       return;
     }
-    if (state.status == SessionStatus.loggedIn) {
+    if (state.status == SessionStatus.loggedIn && _expiredConfirmed()) {
       AppLog.w('会话', '两条通道都无法恢复，保留主页面并提示续期');
       state = state.copyWith(
         status: SessionStatus.loggedOut,

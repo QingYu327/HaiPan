@@ -344,62 +344,86 @@ class JwClient {
     }
   }
 
-  /// 登录态探针：请求一个需要登录的页面，302 → 未登录
+  /// 登录态探针：请求一个需要登录的页面，302 → 未登录。
+  ///
+  /// 网关与网络都可能瞬时抽风（实测网关偶发 502、移动网络首包超时）。
+  /// 这类失败**不能**当成「未登录」：一旦误判，界面就会弹「登录已过期」，
+  /// 而同一时刻业务请求其实还能正常返回。所以 5xx / 超时会快速重试一次，
+  /// 仍失败则标记 `lastProbeNetworkError` 并抛出，由会话层按「未知」处理。
   Future<bool> probeLoggedIn() async {
     await ready;
     lastProbeNetworkError = false;
-    try {
-      final resp = await dio.get(
-        '/kbcx/xskbcx_cxXsgrkbIndex.html',
-        queryParameters: {'gnmkdm': 'N2151', 'layout': 'default'},
-        options: Options(
-          responseType: ResponseType.plain,
-          followRedirects: false,
-          validateStatus: (s) => s != null && s < 400,
-          // 探测本身就是「确认是否失效」，不再回调会话层触发自愈，否则会递归
-          extra: {_kHop: true},
-        ),
-      );
-      // 302 → 登录页；200 且内容是登录页（历史 cookie 残留场景）
-      if (resp.statusCode == 302) {
-        AppLog.d(
-          '网络',
-          '登录态探针：302 未登录 → ${resp.headers.value('location') ?? '-'}',
-        );
-        return false;
-      }
-      final data = resp.data;
-      if (data is String && data.contains('login_slogin')) {
-        AppLog.d('网络', '登录态探针：返回登录页');
-        return false;
-      }
-      // wfw 会把统一认证登录页直接渲染在教务路径上（200 + 密码表单）
-      if (data is String &&
-          (data.contains('pwdEncryptSalt') ||
-              data.contains('id="pwdFromId"'))) {
-        AppLog.d('网络', '登录态探针：返回统一认证页');
-        return false;
-      }
-      AppLog.d('网络', '登录态探针：已登录');
-      return true;
-    } on DioException catch (e) {
-      // 探针用 followRedirects=false 判定 302，这里补一条日志：
-      // 官方通道下 302 往往只是网关要换票，不代表真的掉登录。
-      if (e.response?.statusCode == 302) {
-        AppLog.d(
-          '网络',
-          '登录态探针：302 → ${e.response?.headers.value('location') ?? '-'}',
-        );
-        return false;
-      }
-      // 网络异常不能误判为未登录
-      if (e.type == DioExceptionType.connectionTimeout ||
-          e.type == DioExceptionType.connectionError) {
+    for (var attempt = 1; ; attempt++) {
+      try {
+        return await _probeOnce();
+      } on DioException catch (e) {
+        final code = e.response?.statusCode ?? 0;
+        // 探针用 followRedirects=false 判定 302：官方通道下往往只是网关换票，
+        // 不代表真的掉登录，直接按「未登录」返回，交给自愈重走跳转链。
+        if (code == 302) {
+          AppLog.d(
+            '网络',
+            '登录态探针：302 → ${e.response?.headers.value('location') ?? '-'}',
+          );
+          return false;
+        }
+        final transient = code >= 500 ||
+            e.type == DioExceptionType.connectionTimeout ||
+            e.type == DioExceptionType.connectionError ||
+            e.type == DioExceptionType.receiveTimeout ||
+            e.type == DioExceptionType.sendTimeout;
+        if (!transient) return false;
+        if (attempt < 2) {
+          AppLog.d(
+            '网络',
+            '登录态探针暂时失败（${code > 0 ? 'HTTP $code' : e.type.name}），500ms 后重试',
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+          continue;
+        }
         lastProbeNetworkError = true;
+        AppLog.w(
+          '网络',
+          '登录态探针失败（${code > 0 ? 'HTTP $code' : e.type.name}），按网络异常处理',
+        );
         rethrow;
       }
+    }
+  }
+
+  Future<bool> _probeOnce() async {
+    final resp = await dio.get(
+      '/kbcx/xskbcx_cxXsgrkbIndex.html',
+      queryParameters: {'gnmkdm': 'N2151', 'layout': 'default'},
+      options: Options(
+        responseType: ResponseType.plain,
+        followRedirects: false,
+        validateStatus: (s) => s != null && s < 400,
+        // 探测本身就是「确认是否失效」，不再回调会话层触发自愈，否则会递归
+        extra: {_kHop: true},
+      ),
+    );
+    // 302 → 登录页；200 且内容是登录页（历史 cookie 残留场景）
+    if (resp.statusCode == 302) {
+      AppLog.d(
+        '网络',
+        '登录态探针：302 未登录 → ${resp.headers.value('location') ?? '-'}',
+      );
       return false;
     }
+    final data = resp.data;
+    if (data is String && data.contains('login_slogin')) {
+      AppLog.d('网络', '登录态探针：返回登录页');
+      return false;
+    }
+    // wfw 会把统一认证登录页直接渲染在教务路径上（200 + 密码表单）
+    if (data is String &&
+        (data.contains('pwdEncryptSalt') || data.contains('id="pwdFromId"'))) {
+      AppLog.d('网络', '登录态探针：返回统一认证页');
+      return false;
+    }
+    AppLog.d('网络', '登录态探针：已登录');
+    return true;
   }
 
   /// 尝试复用「另一条通道」的既有会话。
