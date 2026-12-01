@@ -379,7 +379,10 @@ class AcademicApi {
     // 收集原始行（含 XDZT/成绩/学年学期），调试级日志用于核查修读状态判定
     final rawRows = <Map<String, dynamic>>[];
 
-    Future<bool> query(String id, {required bool fk}) async {
+    /// 返回 (请求是否成功, 本次是否新增课程)。
+    /// 区分「请求成功但确实没有数据」和「请求失败」：前者不该反复重试，
+    /// 否则一个本来就没有内容的计划会连发 6 次请求（实测拖慢学业页）。
+    Future<(bool, bool)> query(String id, {required bool fk}) async {
       // 并发下不能用 all.length 判断本次是否拿到数据（其他 worker 会同时追加），
       // 改为统计本次响应实际新增的课程数。
       var added = 0;
@@ -422,9 +425,9 @@ class AcademicApi {
             if (rawRows.length < 400) rawRows.add(m);
           }
         }
-        return added > 0;
+        return (true, added > 0);
       } catch (_) {
-        return false; // 单次失败返回 false，由上层重试
+        return (false, false); // 网络/解析失败，由上层有限重试
       }
     }
 
@@ -436,20 +439,25 @@ class AcademicApi {
 
     Future<void> fetchOne(String id) async {
       var got = false;
-      for (var a = 0; a < 3 && !got; a++) {
-        got = await query(id, fk: false);
-        if (!got) {
+      var fail = 0; // 请求失败次数
+      var empty = 0; // 请求成功但结果为空次数
+      while (!got) {
+        final r = await query(id, fk: false);
+        got = r.$2;
+        if (got) break;
+        if (!r.$1) {
+          // 网络/解析失败：最多重试 2 次（多半是瞬时抖动）
+          if (++fail >= 2) break;
           await Future<void>.delayed(const Duration(milliseconds: 200));
+        } else {
+          // 请求成功但为空：服务端偶尔会整组丢数据，再确认一次即可，
+          // 不再像以前那样连试 3 次（一个空计划要打 6 个请求）
+          if (++empty >= 2) break;
         }
       }
       // 计划内查询为空时再尝试“方案外/其他课程”接口；qtkcxfyq 本身无此分支
       if (!got && id != 'qtkcxfyq') {
-        for (var a = 0; a < 3 && !got; a++) {
-          got = await query(id, fk: true);
-          if (!got) {
-            await Future<void>.delayed(const Duration(milliseconds: 200));
-          }
-        }
+        got = (await query(id, fk: true)).$2;
       }
       if (!got) AppLog.d('学业', '计划 $id 查询无数据');
     }

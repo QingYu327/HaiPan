@@ -52,6 +52,9 @@ class JwClient {
   /// 是否已切到官方通道（持久化，冷启动时在 _init 里恢复）
   bool _wfw = false;
   bool get wfwMode => _wfw;
+
+  /// 上一次「复用另一条通道会话」失败的原因，用于日志定位是没会话还是探测失败。
+  String? lastChannelProbeError;
   static const _kPrefWfw = 'jw.wfw';
 
   /// 桌面 UA：正方页面与学校零信任网关在移动端 UA 下会降级渲染甚至拿不到数据，
@@ -386,14 +389,21 @@ class JwClient {
   /// 这里用独立请求探测，只有确认有效才切过去并持久化，失败完全不影响当前连接。
   Future<bool> switchToOtherChannelIfAlive() async {
     await ready;
+    lastChannelProbeError = null;
     final jar = _jar;
-    if (jar == null) return false;
+    if (jar == null) {
+      lastChannelProbeError = 'Cookie 容器未就绪';
+      return false;
+    }
     final nextWfw = !_wfw;
     // 从未登录过目标通道（jar 里没有该域 Cookie）就不必白探一轮
     try {
       final target = Uri.parse(nextWfw ? wfwBase : base);
       final existing = await jar.loadForRequest(target);
-      if (existing.isEmpty) return false;
+      if (existing.isEmpty) {
+        lastChannelProbeError = '目标通道没有会话';
+        return false;
+      }
     } catch (_) {
       // 读取失败按可探测处理
     }
@@ -425,8 +435,10 @@ class JwClient {
           !text.contains('login_slogin') &&
           !text.contains('pwdEncryptSalt') &&
           !text.contains('id="pwdFromId"');
-    } catch (_) {
+      if (!ok) lastChannelProbeError = '会话已失效（HTTP ${resp.statusCode}）';
+    } catch (e) {
       ok = false;
+      lastChannelProbeError = '探测异常：$e';
     } finally {
       probe.close(force: true);
     }

@@ -161,6 +161,10 @@ final gradesProvider =
 class GradesNotifier extends AsyncNotifier<(List<Grade>, GradeSummary)> {
   String? _key;
 
+  /// 同一学期的并发请求合并：学期自动回退时，回退触发的重建与页面刷新
+  /// 会同时发起同一条查询，实测会让同一学期请求两次。
+  static final Map<String, Future<(List<Grade>, GradeSummary)>> _inflight = {};
+
   static String keyOf(Term term) => 'cache_grade_${term.xnm}_${term.xqm}';
 
   @override
@@ -182,7 +186,17 @@ class GradesNotifier extends AsyncNotifier<(List<Grade>, GradeSummary)> {
     return _fetch(term, key);
   }
 
-  Future<(List<Grade>, GradeSummary)> _fetch(Term term, String key) async {
+  Future<(List<Grade>, GradeSummary)> _fetch(Term term, String key) {
+    final running = _inflight[key];
+    if (running != null) return running;
+    final f = _fetchOnce(term, key);
+    _inflight[key] = f;
+    return f.whenComplete(() {
+      if (identical(_inflight[key], f)) _inflight.remove(key);
+    });
+  }
+
+  Future<(List<Grade>, GradeSummary)> _fetchOnce(Term term, String key) async {
     final sw = Stopwatch()..start();
     final List<Grade> list;
     try {

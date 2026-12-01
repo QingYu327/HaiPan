@@ -159,8 +159,22 @@ class UsageTracker {
     if (pub.isEmpty) throw StateError('设备密钥不可用');
     Object? last;
     // 任一入口可达即可完成认证；成功后把该入口设为当前入口。
-    // 候选按实测延迟排序，兜底优先用最快的节点（而不是云端列表里下一条）。
-    for (final e in await ServerConfig.failoverOrder()) {
+    // 候选按实测延迟排序，兜底优先用最快的节点（而不是云端列表里下一条）；
+    // 探测不通的入口（端口被网络拦截、节点宕机）直接跳过，避免每条都等 10s 超时。
+    final order = await ServerConfig.failoverOrder();
+    final alive = order
+        .where((e) => e.base == ServerConfig.activeBase ||
+            ServerConfig.latencyOf(e.base) != null)
+        .toList();
+    final candidates = alive.isEmpty ? order : alive;
+    if (alive.length != order.length) {
+      AppLog.w(
+        '认证',
+        '跳过 ${order.length - alive.length} 个探测不通的入口：'
+        '${order.where((e) => !alive.contains(e)).map((e) => e.name).join('、')}',
+      );
+    }
+    for (final e in candidates) {
       try {
         await _authenticateAt(e.base, xh, pub);
         if (e.base != ServerConfig.activeBase) {
@@ -177,6 +191,14 @@ class UsageTracker {
       } catch (err) {
         // 业务拒绝（白名单/换绑）换入口也没用，直接抛给界面
         if (err is AccessDeniedException) rethrow;
+        // 每个入口的失败原因单独记一条 W：排查「端口通道为什么不可用」时
+        // 能直接看到是超时、证书、还是服务端错误，而不是只有最终兜底结果。
+        final ms = ServerConfig.latencyOf(e.base);
+        AppLog.w(
+          '认证',
+          '入口 ${e.name}（${Uri.parse(e.base).host}'
+          '${ms == null ? '' : ' $ms ms'}）认证失败：$err',
+        );
         last = err;
       }
     }

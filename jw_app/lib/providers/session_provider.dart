@@ -210,6 +210,12 @@ class SessionNotifier extends Notifier<SessionState> {
           AppLog.d('会话', '校外优先复用教务 WEBVPN 会话，保持在线');
           return true;
         }
+        // WEBVPN 曾经登录过但会话已失效：这是需要修的问题，不能因为后面
+        // 还有隧道兜底就静默略过——公网通道会在后续版本下线。
+        final why = client.lastChannelProbeError ?? '';
+        if (why != '目标通道没有会话') {
+          AppLog.w('会话', '教务 WEBVPN 会话不可用（$why）');
+        }
       } catch (e) {
         AppLog.w('会话', 'WEBVPN 会话探测失败：$e');
       }
@@ -221,7 +227,8 @@ class SessionNotifier extends Notifier<SessionState> {
           if (await client.probeLoggedIn()) {
             await _syncLoginChannel();
             _invalidateData();
-            AppLog.d('会话', '已切到公网通道，会话保持在线');
+            // 兜底成功也要留痕：WEBVPN 走不通是根因，隧道只是临时替代
+            AppLog.w('会话', 'WEBVPN 不可用，暂由公网通道兜底（该通道将下线）');
             return true;
           }
         } catch (e) {
@@ -518,9 +525,14 @@ class SessionNotifier extends Notifier<SessionState> {
           if (await client.switchToOtherChannelIfAlive()) {
             client.clearProxy();
             useWfw = true;
+          } else {
+            final why = client.lastChannelProbeError ?? '';
+            if (why != '目标通道没有会话') {
+              AppLog.w('会话', '续期前 WEBVPN 会话不可用（$why）');
+            }
           }
         } catch (e) {
-          AppLog.d('会话', '续期前 WEBVPN 会话探测异常：$e');
+          AppLog.w('会话', '续期前 WEBVPN 会话探测异常：$e');
         }
         if (!useWfw && !tunnel.allowTunnel) useWfw = true;
       }

@@ -162,15 +162,24 @@ class _LoginPageState extends ConsumerState<LoginPage>
     } catch (_) {
       // 读取失败则让用户重新选择
     }
-    unawaited(_probeChannels());
+    unawaited(_probeChannels(force: true));
   }
 
   /// 三个通道并行探测：校园网 443 / wfw 门户 / 当前公网入口
-  Future<void> _probeChannels() {
+  ///
+  /// 结果 10 秒内有效：这段时间里重复调用直接返回，不再整轮重测，
+  /// 避免登录页被重复构建时连着跑好几轮探测（每轮在校外要 1 秒左右）。
+  Future<void> _probeChannels({bool force = false}) {
     // 同一时刻只跑一轮：并发调用直接复用进行中的 Future，
     // 避免「点开弹窗时上一轮还在跑 → 弹窗拿不到结果一直转圈」
     final running = _probeFuture;
     if (running != null) return running;
+    final at = _probeAt;
+    if (!force &&
+        at != null &&
+        DateTime.now().difference(at) < const Duration(seconds: 10)) {
+      return Future<void>.value();
+    }
     final f = _runProbes();
     _probeFuture = f.whenComplete(() => _probeFuture = null);
     return _probeFuture!;
@@ -1048,10 +1057,10 @@ class _LoginPageState extends ConsumerState<LoginPage>
   /// 弹窗选择连接方式：三选一，选择后立即生效并可登录
   Future<void> _pickChannel() async {
     if (_busy) return;
-    // 结果超过 20 秒就重新探测；否则直接展示上一轮结果，避免每次都转圈
+    // 结果超过 10 秒就重新探测；否则直接展示上一轮结果，避免每次都转圈
     final stale = _probeAt == null ||
-        DateTime.now().difference(_probeAt!) > const Duration(seconds: 20);
-    if (stale) unawaited(_probeChannels());
+        DateTime.now().difference(_probeAt!) > const Duration(seconds: 10);
+    if (stale) unawaited(_probeChannels(force: true));
     await showInkSheet(
       context,
       title: '选择连接方式',

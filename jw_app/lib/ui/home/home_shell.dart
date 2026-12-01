@@ -88,6 +88,12 @@ class _HomeShellState extends ConsumerState<HomeShell>
       if (raw != null) {
         final target = NotifyTarget.fromMap(raw);
         AppLog.d('提醒诊断', '通知点击 → ${target.logText}');
+        // 字段全空的 intent（没有 kind、没有 id）不是真的点了通知：
+        // 如果照着 page=0 跳转，用户每次切回前台都会被拉回课表。
+        if (target.kind.isEmpty && target.id == 0) {
+          AppLog.d('提醒诊断', '空的通知目标，忽略');
+          return;
+        }
         ref.read(notifyTargetProvider.notifier).state = target;
         _pendingPage = target.page;
         _tryGo();

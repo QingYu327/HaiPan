@@ -111,18 +111,14 @@ class ServerConfig {
     return [active, ...rest];
   }
 
-  /// 认证失败兜底用的顺序：延迟未知的入口先并行测一轮再排序，
+  /// 认证失败兜底用的顺序：先把所有候选入口重新测一轮再排序，
   /// 保证「下一个试谁」是最快的那个，而不是云端列表里的下一个。
+  /// 缓存可能已经过时（节点刚恢复/刚故障），所以这里不挑「未知」的，全测。
   static Future<List<TunnelEndpoint>> failoverOrder() async {
-    final unknown = endpoints
-        .where((e) => e.base != active.base && !_lastMs.containsKey(e.base))
-        .toList();
-    if (unknown.isNotEmpty) {
-      await Future.wait([
-        for (final e in unknown) ping(e),
-      ]);
-      unawaited(_persistMs());
-    }
+    final rest = endpoints.where((e) => e.base != active.base).toList();
+    if (rest.isEmpty) return ordered;
+    await Future.wait([for (final e in rest) ping(e)]);
+    await _persistMs();
     return orderedByLatency;
   }
 
@@ -281,6 +277,8 @@ class ServerConfig {
       _lastMs[e.base] = ms;
       return ms;
     } catch (_) {
+      // 探测失败要清掉旧延迟，否则不可达的入口会带着历史快值一直排在候选首位
+      _lastMs.remove(e.base);
       return null;
     } finally {
       client.close(force: true);
