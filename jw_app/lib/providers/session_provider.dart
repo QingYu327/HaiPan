@@ -360,8 +360,25 @@ class SessionNotifier extends Notifier<SessionState> {
         return;
       }
     } catch (e) {
-      // 网络异常（例如刚离开校园网、通道尚未就绪）：按离线模式继续，不打扰
-      AppLog.w('会话', '后台握手异常，按离线模式继续：$e');
+      AppLog.w('会话', '后台握手异常：$e');
+      // 有网但直连不通（多半是刚走出校园网）：走恢复链路，
+      // 没有 WEBVPN 会话时提示重新登录；真正离线（飞行模式）不打扰。
+      if (await NetworkInfo.hasInternet()) {
+        if (await _recoverSession()) {
+          AppLog.d('会话', '后台握手异常，但已切到可用通道');
+          return;
+        }
+        if (state.status == SessionStatus.loggedIn) {
+          AppLog.w('会话', '离开校园网且无可复用会话，提示改用 WEBVPN 登录');
+          state = state.copyWith(
+            status: SessionStatus.loggedOut,
+            stayHome: true,
+          );
+          ref.read(sessionExpiredSignalProvider.notifier).state++;
+        }
+        return;
+      }
+      AppLog.d('会话', '当前离线，保持离线模式');
       return;
     }
     // 会话失效：先换通道 / 静默续期自愈，都失败才提示。
