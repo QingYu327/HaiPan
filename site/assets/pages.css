@@ -150,11 +150,11 @@ html[data-theme="dark"] .icon .moon { display: none; }
 /* 汉堡菜单：窄屏时收纳导航文字，避免挤压换行 */
 .menu-btn {
   display: none; width: 42px; height: 42px; place-items: center;
-  border: 1px solid var(--line); border-radius: 999px;
-  background: var(--card); color: var(--ink-2); cursor: pointer; padding: 0;
-  transition: color .3s, border-color .3s, transform .4s var(--ease);
+  border: 0; border-radius: 0; background: transparent;
+  color: var(--ink-2); cursor: pointer; padding: 0;
+  transition: color .3s, transform .4s var(--ease);
 }
-.menu-btn:hover { color: var(--deep); border-color: var(--blue); }
+.menu-btn:hover { color: var(--deep); }
 .menu-btn svg { width: 19px; height: 19px; }
 .menu-btn .close { display: none; }
 .menu-btn[aria-expanded="true"] .open { display: none; }
