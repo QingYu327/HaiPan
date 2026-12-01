@@ -11,6 +11,28 @@
 > 6. 遗留问题与下一步。
 > 新批次写在最上方（最新在前）。
 
+## 2026-12-01 · Batch144：发布补丁包 v1.0.4+4202（versionName 不变）
+
+### 版本与构建
+- `pubspec.yaml`：`1.0.4+4201` → `1.0.4+4202`（**版本号保持 1.0.4，只递增构建号**）。
+- 校验链：`flutter analyze` 无问题 → `flutter test` 15/15 → `tool/check_version.ps1 -Tag v1.0.4+4202` 通过 → `aapt dump badging` 确认 `versionCode='4202' versionName='1.0.4'`。
+- 产物：`app-release.apk` 34.3MB（35,983,119 字节），SHA-256 `713D25A620598475D1D2184F1B2C759E54CB439DE5549F06CFDDF7D399716CFF`。
+- 桌面副本：`C:\Users\Lime\Desktop\海畔_v1.0.4+4202_arm64.apk`。
+
+### Release
+- 提交 `8d1a2a9`，标签 `v1.0.4+4202`，已推送。
+- GitHub Release `464765046`：资产 `haipan-app-release.apk`（34.3MB，uploaded）。
+- **坑**：创建时带的 `make_latest=true` 没生效（tag 含 `+`，被编码成 `%2B`，GitHub 不认作「最新」），`/releases/latest` 仍返回 4201。已用 `PATCH /releases/464765046 {make_latest:"true"}` 补标，复查 `/releases/latest` 返回 `v1.0.4+4202`。
+- 客户端更新检查依赖 `releases/latest`，因此这一步必须做，否则用户收不到更新提示。
+
+### 真机
+- 为验证正式签名，先卸载了 debug 包；随后 release 安装被 MIUI 拦截：
+  `INSTALL_FAILED_USER_RESTRICTED: Install canceled by user`（未开启「USB 安装」授权）。
+- 已把 APK 推到 `/sdcard/Download/海畔_v1.0.4+4202.apk`，需在手机上手动点一次安装；装好后 adb 安装会恢复正常。
+
+### 更新日志口径
+- 面向用户只写「补齐的短板 + 修复的严重问题」：校外 WEBVPN 可用、网络切换无感、登录提速、权限收敛、空教室筛选可点；修复误报登录过期、绩点排名崩溃、校园网冷启动无效请求、入口误限流。
+
 ## 2026-12-01 · Batch143：上线前严苛测试（8 项）+「9 条错误」定性
 
 ### 1. 「运行日志里 9 条错误」= 测试噪声，不是功能问题
