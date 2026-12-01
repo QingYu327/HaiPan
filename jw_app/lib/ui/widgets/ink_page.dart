@@ -251,6 +251,7 @@ class InkSectionHeader extends StatelessWidget {
     super.key,
     required this.title,
     this.subtitle,
+    this.subtitleStyle,
     this.trailing,
     this.padding = const EdgeInsets.fromLTRB(
       InkSpacing.xs,
@@ -262,6 +263,9 @@ class InkSectionHeader extends StatelessWidget {
 
   final String title;
   final String? subtitle;
+
+  /// 副标题样式：默认 caption；内容信息量较大（如查询条件摘要）时传 tsSecondary
+  final TextStyle? subtitleStyle;
   final Widget? trailing;
   final EdgeInsetsGeometry padding;
 
@@ -279,7 +283,10 @@ class InkSectionHeader extends StatelessWidget {
                 Text(title, style: context.tsSection),
                 if (subtitle != null) ...[
                   const SizedBox(height: 2),
-                  Text(subtitle!, style: context.tsCaption),
+                  Text(
+                    subtitle!,
+                    style: subtitleStyle ?? context.tsCaption,
+                  ),
                 ],
               ],
             ),

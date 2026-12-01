@@ -108,13 +108,19 @@ class _FavoriteRoomsPageState extends ConsumerState<FavoriteRoomsPage> {
   bool _unionUsed = false; // 是否走了"合并多时段"回退
   // 结果内快速筛选（不发请求，纯本地过滤）
   bool _onlyFree = false;
+  String _buildingFilter = ''; // '' = 全部楼栋
+  bool _expandAll = false; // 所有楼栋一起展开，便于横向对比
   final _resultCtrl = TextEditingController();
+
+  static String _buildingOf(EmptyRoom r) =>
+      r.jxlmc.trim().isEmpty ? '未标注教学楼' : r.jxlmc.trim();
 
   List<EmptyRoom> get _filteredRooms {
     final kw = _resultCtrl.text.trim().toLowerCase();
     return [
       for (final r in _rooms ?? const <EmptyRoom>[])
         if ((!_onlyFree || r.available) &&
+            (_buildingFilter.isEmpty || _buildingOf(r) == _buildingFilter) &&
             (kw.isEmpty ||
                 r.cdmc.toLowerCase().contains(kw) ||
                 r.jxlmc.toLowerCase().contains(kw) ||
@@ -123,12 +129,43 @@ class _FavoriteRoomsPageState extends ConsumerState<FavoriteRoomsPage> {
     ];
   }
 
+  /// 楼栋 → 间数：用于结果上方的快捷筛选胶囊（不随筛选变化，避免选项跳动）
+  Map<String, int> get _buildingCounts {
+    final map = <String, int>{};
+    for (final r in _rooms ?? const <EmptyRoom>[]) {
+      final key = _buildingOf(r);
+      map[key] = (map[key] ?? 0) + 1;
+    }
+    final entries = map.entries.toList()
+      ..sort((a, b) => _naturalCompare(a.key, b.key));
+    return Map.fromEntries(entries);
+  }
+
+  /// 结果头部的一句话条件摘要：滚动到下面后还能知道查的是哪个时段。
+  /// 栋数不放在这里——下方楼栋胶囊已经带了数量，挤在一行反而看不清。
+  String _resultSummary(int count) {
+    final weeks = _weeks.toList()..sort();
+    final weekText = weeks.length == 1
+        ? '第 ${weeks.first} 周'
+        : weeks.length == 2
+            ? '第 ${weeks[0]}、${weeks[1]} 周'
+            : '${weeks.length} 个周次';
+    const dayChars = ['一', '二', '三', '四', '五', '六', '日'];
+    final days = _weekdays.toList()..sort();
+    final dayText = days.length == 1
+        ? '周${dayChars[days.first - 1]}'
+        : '${days.length} 天';
+    final jcs = _jcds.toList()..sort();
+    final jcText = jcs.length == 1 ? '第 ${jcs.first} 节' : '${jcs.length} 个节次';
+    return '$weekText · $dayText · $jcText · $count 间'
+        '${_unionUsed ? ' · 已合并时段' : ''}';
+  }
+
   /// 按教学楼分组，组内按教室名自然排序（102 在 99 之后）
   Map<String, List<EmptyRoom>> get _groupedRooms {
     final map = <String, List<EmptyRoom>>{};
     for (final r in _filteredRooms) {
-      final key = r.jxlmc.trim().isEmpty ? '未标注教学楼' : r.jxlmc.trim();
-      (map[key] ??= []).add(r);
+      (map[_buildingOf(r)] ??= []).add(r);
     }
     for (final list in map.values) {
       list.sort((a, b) => _naturalCompare(a.cdmc, b.cdmc));
@@ -288,6 +325,9 @@ class _FavoriteRoomsPageState extends ConsumerState<FavoriteRoomsPage> {
       _loading = true;
       _rooms = null;
       _unionUsed = false;
+      // 新一批结果沿用旧的楼栋筛选会让人以为「没结果」，一并复位
+      _buildingFilter = '';
+      _expandAll = false;
     });
     final sw = Stopwatch()..start();
     try {
@@ -594,40 +634,47 @@ class _FavoriteRoomsPageState extends ConsumerState<FavoriteRoomsPage> {
 
   Widget _pickerRow(String label, String value, VoidCallback onTap) {
     final ink = context.ink;
+    // 与 InkSelect(field) 完全同构：浅底 Material + 3dp 内缩涟漪 + 44 高，
+    // 否则周次这一行会显得像另一套控件（此前是 40 高 + 描边）。
     return Row(
       children: [
         SizedBox(width: 76, child: Text(label, style: context.tsLabel)),
         Expanded(
-          child: GestureDetector(
-            onTap: onTap,
-            behavior: HitTestBehavior.opaque,
-            child: Container(
-              height: 40,
-              padding: const EdgeInsets.symmetric(horizontal: InkSpacing.m),
-              decoration: BoxDecoration(
-                color: ink.groupedBackground,
-                borderRadius: BorderRadius.circular(InkRadius.control),
-                border: Border.all(
-                  color: ink.hairline,
-                  width: InkStroke.hairline,
-                ),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      value,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: context.tsBody,
+          child: Material(
+            color: ink.groupedBackground,
+            borderRadius: BorderRadius.circular(InkRadius.control),
+            clipBehavior: Clip.antiAlias,
+            child: SizedBox(
+              height: 44,
+              child: Padding(
+                padding: const EdgeInsets.all(3),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(InkRadius.control - 2),
+                  onTap: onTap,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: InkSpacing.m - 3,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            value,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: context.tsBody,
+                          ),
+                        ),
+                        const SizedBox(width: InkSpacing.xs),
+                        Icon(
+                          AppIcons.expandMore,
+                          size: 18,
+                          color: ink.secondaryLabel,
+                        ),
+                      ],
                     ),
                   ),
-                  Icon(
-                    AppIcons.expandMore,
-                    size: 18,
-                    color: ink.secondaryLabel,
-                  ),
-                ],
+                ),
               ),
             ),
           ),
@@ -778,7 +825,10 @@ class _FavoriteRoomsPageState extends ConsumerState<FavoriteRoomsPage> {
   Widget build(BuildContext context) {
     final filtered = _filteredRooms;
     final grouped = _groupedRooms;
-    final filtering = _onlyFree || _resultCtrl.text.trim().isNotEmpty;
+    final buildings = _buildingCounts;
+    final filtering = _onlyFree ||
+        _buildingFilter.isNotEmpty ||
+        _resultCtrl.text.trim().isNotEmpty;
     return InkPageScaffold(
       showBack: true,
       title: '空教室',
@@ -874,50 +924,97 @@ class _FavoriteRoomsPageState extends ConsumerState<FavoriteRoomsPage> {
               ] else ...[
                 InkSectionHeader(
                   title: '空闲教室',
-                  subtitle:
-                      '共 ${filtered.length} 间 · ${grouped.length} 栋'
-                      '${_unionUsed ? " · 已按任一时段合并" : ""}',
+                  subtitle: _resultSummary(filtered.length),
+                  subtitleStyle: context.tsSecondary,
+                  trailing: TextButton.icon(
+                    onPressed: () => setState(() => _expandAll = !_expandAll),
+                    style: TextButton.styleFrom(
+                      foregroundColor: context.scheme.primary,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: InkSpacing.s,
+                      ),
+                      minimumSize: const Size(0, 32),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    icon: Icon(
+                      _expandAll ? AppIcons.unfoldLess : AppIcons.unfoldMore,
+                      size: 16,
+                    ),
+                    label: Text(_expandAll ? '收起' : '展开'),
+                  ),
                 ),
                 // 结果内快速筛选：本地过滤，不重新请求教务
                 InkCard(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: InkSpacing.m,
-                    vertical: InkSpacing.xs,
+                  padding: const EdgeInsets.fromLTRB(
+                    InkSpacing.m,
+                    InkSpacing.xs,
+                    InkSpacing.m,
+                    InkSpacing.m,
                   ),
-                  child: Row(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _resultCtrl,
-                          onChanged: (_) => setState(() {}),
-                          textInputAction: TextInputAction.search,
-                          decoration: const InputDecoration(
-                            hintText: '筛选教室名 / 楼栋',
-                            prefixIcon: Icon(AppIcons.search, size: 18),
-                            isDense: true,
-                            border: InputBorder.none,
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _resultCtrl,
+                              onChanged: (_) => setState(() {}),
+                              textInputAction: TextInputAction.search,
+                              decoration: const InputDecoration(
+                                hintText: '筛选教室名 / 楼栋',
+                                prefixIcon: Icon(AppIcons.search, size: 18),
+                                isDense: true,
+                                border: InputBorder.none,
+                              ),
+                            ),
                           ),
-                        ),
+                          const SizedBox(width: InkSpacing.s),
+                          FilterChip(
+                            label: const Text('只看可借'),
+                            selected: _onlyFree,
+                            showCheckmark: false,
+                            onSelected: (v) => setState(() => _onlyFree = v),
+                            // 默认不填充颜色，仅留发丝描边；点击选中后再填充主色底，
+                            // 避免未选中时看起来像已开启。
+                            backgroundColor: Colors.transparent,
+                            selectedColor: Theme.of(context)
+                                .colorScheme
+                                .primaryContainer
+                                .withValues(alpha: 0.6),
+                            side: BorderSide(
+                              color: _onlyFree
+                                  ? Colors.transparent
+                                  : context.ink.hairline,
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: InkSpacing.s),
-                      FilterChip(
-                        label: const Text('只看可借'),
-                        selected: _onlyFree,
-                        showCheckmark: false,
-                        onSelected: (v) => setState(() => _onlyFree = v),
-                        // 默认不填充颜色，仅留发丝描边；点击选中后再填充主色底，
-                        // 避免未选中时看起来像已开启。
-                        backgroundColor: Colors.transparent,
-                        selectedColor: Theme.of(context)
-                            .colorScheme
-                            .primaryContainer
-                            .withValues(alpha: 0.6),
-                        side: BorderSide(
-                          color: _onlyFree
-                              ? Colors.transparent
-                              : context.ink.hairline,
+                      // 楼栋快捷筛选：225 间教室时先点楼，比逐栋展开快得多
+                      if (buildings.length > 1) ...[
+                        const SizedBox(height: InkSpacing.xs),
+                        Wrap(
+                          spacing: InkSpacing.s,
+                          runSpacing: InkSpacing.s,
+                          children: [
+                            _FilterPill(
+                              label: '全部 ${filtered.length}',
+                              selected: _buildingFilter.isEmpty,
+                              onTap: () =>
+                                  setState(() => _buildingFilter = ''),
+                            ),
+                            for (final e in buildings.entries)
+                              _FilterPill(
+                                label: '${e.key} ${e.value}',
+                                selected: _buildingFilter == e.key,
+                                onTap: () => setState(
+                                  () => _buildingFilter =
+                                      _buildingFilter == e.key ? '' : e.key,
+                                ),
+                              ),
+                          ],
                         ),
-                      ),
+                      ],
                     ],
                   ),
                 ),
@@ -932,13 +1029,16 @@ class _FavoriteRoomsPageState extends ConsumerState<FavoriteRoomsPage> {
                 else
                   for (final e in grouped.entries)
                     _BuildingGroup(
-                      // 筛选模式切换时重建，保证 initiallyExpanded 生效
-                      key: ValueKey('${e.key}-${filtering ? 'f' : 'n'}'),
+                      // 筛选 / 展开状态变化时重建，保证 initiallyExpanded 生效
+                      key: ValueKey(
+                        '${e.key}-${filtering ? 'f' : 'n'}-${_expandAll ? 'e' : 'c'}',
+                      ),
                       name: e.key,
                       rooms: e.value,
-                      // 有筛选时全部展开，否则只展开第一栋
-                      initiallyExpanded:
-                          filtering || e.key == grouped.keys.first,
+                      // 有筛选或点了「展开」时全部展开，否则只展开第一栋
+                      initiallyExpanded: filtering ||
+                          _expandAll ||
+                          e.key == grouped.keys.first,
                       isFav: (r) => _favRooms.any((f) => _sameRoom(f, r)),
                       onFav: _toggleFav,
                     ),
@@ -1100,6 +1200,8 @@ class _BuildingGroup extends StatelessWidget {
                 ),
               _RoomRow(
                 room: rooms[i],
+                // 组标题已经是楼名，行内去掉重复前缀，扫读更快
+                building: name,
                 isFav: isFav(rooms[i]),
                 onFav: () => onFav(rooms[i]),
               ),
@@ -1282,10 +1384,12 @@ class _FilterPill extends StatelessWidget {
 /// 分组内的教室行（收藏按钮：再点取消）
 class _RoomRow extends StatelessWidget {
   final EmptyRoom room;
+  final String building;
   final bool isFav;
   final VoidCallback onFav;
   const _RoomRow({
     required this.room,
+    required this.building,
     required this.isFav,
     required this.onFav,
   });
@@ -1293,6 +1397,11 @@ class _RoomRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ink = context.ink;
+    // 「明德楼A1103」在明德楼分组里只显示「A1103」
+    final stripped = building.isNotEmpty && room.cdmc.startsWith(building)
+        ? room.cdmc.substring(building.length).trim()
+        : room.cdmc;
+    final title = stripped.isEmpty ? room.cdmc : stripped;
     // 列表本身来自「空闲教室」查询，能出现在结果里就说明所选时段空闲；
     // sfkjy=否 只代表教务标记为不可借用，并不等于被占用（此前误显示为“占用”）。
     final borrowable = room.sfkjy != '否';
@@ -1302,7 +1411,7 @@ class _RoomRow extends StatelessWidget {
       if (room.xqmc.isNotEmpty) room.xqmc,
     ].join(' · ');
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: InkSpacing.s + 2),
+      padding: const EdgeInsets.symmetric(vertical: InkSpacing.s),
       child: Row(
         children: [
           Expanded(
@@ -1310,14 +1419,19 @@ class _RoomRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  room.cdmc,
+                  title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: context.tsBodyStrong,
                 ),
                 if (meta.isNotEmpty) ...[
-                  const SizedBox(height: InkSpacing.xs),
-                  Text(meta, style: context.tsSecondary),
+                  const SizedBox(height: 2),
+                  Text(
+                    meta,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.tsSecondary,
+                  ),
                 ],
                 if (room.bz.isNotEmpty || room.sybm.isNotEmpty) ...[
                   const SizedBox(height: 2),
@@ -1341,12 +1455,18 @@ class _RoomRow extends StatelessWidget {
                 text: borrowable ? '空闲' : '不可借用',
                 tone: borrowable ? InkTone.success : InkTone.warning,
               ),
+              // 星标按钮压到 34dp：一屏能多看两行教室，点击热区仍够用
               IconButton(
                 tooltip: isFav ? '取消收藏' : '收藏',
                 visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(
+                  width: 34,
+                  height: 30,
+                ),
+                iconSize: 19,
                 icon: Icon(
                   isFav ? AppIcons.starFilled : AppIcons.star,
-                  size: 19,
                   color: isFav ? context.scheme.primary : ink.secondaryLabel,
                 ),
                 onPressed: onFav,
