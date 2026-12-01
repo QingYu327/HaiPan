@@ -9,6 +9,7 @@ import '../../providers/session_provider.dart';
 import '../../theme/ink_tokens.dart';
 import '../../util/app_log.dart';
 import '../../util/error_text.dart';
+import '../../util/section_times.dart';
 import '../../util/term_utils.dart';
 import '../widgets/app_icons.dart';
 import '../widgets/common.dart';
@@ -28,7 +29,6 @@ class FavoriteRoomsPage extends ConsumerStatefulWidget {
 class _FavoriteRoomsPageState extends ConsumerState<FavoriteRoomsPage> {
   static const _favKey = 'fav_rooms_v2';
   static const _favLegacyKey = 'fav_rooms_v1';
-  static const _dayNames = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 
   // 下拉选项（抓自教务页面）
   static const _xqhOptions = <(String, String)>[
@@ -99,7 +99,6 @@ class _FavoriteRoomsPageState extends ConsumerState<FavoriteRoomsPage> {
   final Set<int> _weeks = {};
   final Set<int> _weekdays = {};
   final Set<int> _jcds = {1};
-  final GlobalKey _weekChipKey = GlobalKey();
   int _currentWeek = 1;
   final _nameCtrl = TextEditingController();
 
@@ -146,27 +145,28 @@ class _FavoriteRoomsPageState extends ConsumerState<FavoriteRoomsPage> {
   @override
   void initState() {
     super.initState();
+    // 进页面即按「现在」预选：当前教学周 + 今天 + 此刻所在（或紧接着的）节次
+    final now = DateTime.now();
     _currentWeek = TermUtils.estimatedCurrentWeek(TermUtils.currentTerm()) ?? 1;
     _weeks.add(_currentWeek);
-    _weekdays.add(DateTime.now().weekday);
+    _weekdays.add(now.weekday);
+    _jcds
+      ..clear()
+      ..add(_sectionAt(now));
     _loadFav();
-    // 等页面进场稳定后，把周次横向列表滚到当前周，免去手动翻找。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      Future.delayed(const Duration(milliseconds: 320), () {
-        if (mounted) _focusCurrentWeek();
-      });
-    });
   }
 
-  void _focusCurrentWeek() {
-    final ctx = _weekChipKey.currentContext;
-    if (ctx == null) return;
-    Scrollable.ensureVisible(
-      ctx,
-      alignment: 0.5,
-      duration: const Duration(milliseconds: 320),
-      curve: InkMotion.standard,
-    );
+  /// 当前时间对应的节次：落在某节内（或该节开始前的课间）就取这一节，
+  /// 今天的课都上完了则取最后一节；作息表为空时回退第 1 节。
+  int _sectionAt(DateTime now) {
+    final mins = now.hour * 60 + now.minute;
+    final times = SectionTimes.current.where((t) => t.isSet).toList()
+      ..sort((a, b) => a.section.compareTo(b.section));
+    if (times.isEmpty) return 1;
+    for (final t in times) {
+      if (mins <= t.endMinutes) return t.section;
+    }
+    return times.last.section;
   }
 
   @override
@@ -577,37 +577,199 @@ class _FavoriteRoomsPageState extends ConsumerState<FavoriteRoomsPage> {
   }
 
   // ---------------- UI ----------------
-  Widget _chips(
-    String label,
-    Set<int> set,
-    List<String> names, {
-    GlobalKey? focusKey,
-    int? focusValue,
-  }) {
+  /// 周次摘要：一行说完「选了几周」，点击才展开弹层。
+  String _weeksLabel() {
+    final list = _weeks.toList()..sort();
+    if (list.isEmpty) return '未选择';
+    if (list.length == 1) {
+      final w = list.first;
+      return w == _currentWeek ? '第 $w 周（本周）' : '第 $w 周';
+    }
+    final contiguous = [
+      for (var i = 0; i < list.length - 1; i++) list[i + 1] - list[i] == 1,
+    ].every((x) => x);
+    if (contiguous) return '第 ${list.first}–${list.last} 周';
+    return '已选 ${list.length} 周（${list.take(3).join('、')}${list.length > 3 ? '…' : ''}）';
+  }
+
+  Widget _pickerRow(String label, String value, VoidCallback onTap) {
+    final ink = context.ink;
+    return Row(
+      children: [
+        SizedBox(width: 76, child: Text(label, style: context.tsLabel)),
+        Expanded(
+          child: GestureDetector(
+            onTap: onTap,
+            behavior: HitTestBehavior.opaque,
+            child: Container(
+              height: 40,
+              padding: const EdgeInsets.symmetric(horizontal: InkSpacing.m),
+              decoration: BoxDecoration(
+                color: ink.groupedBackground,
+                borderRadius: BorderRadius.circular(InkRadius.control),
+                border: Border.all(
+                  color: ink.hairline,
+                  width: InkStroke.hairline,
+                ),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      value,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.tsBody,
+                    ),
+                  ),
+                  Icon(
+                    AppIcons.expandMore,
+                    size: 18,
+                    color: ink.secondaryLabel,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 一行等分格子：星期 7 格、节次 10 格，点到即选，不再换行铺满。
+  Widget _segRow(String label, List<String> names, Set<int> set) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _label(label),
         const SizedBox(height: InkSpacing.s),
-        // 换行铺满，而不是横向滚动：20 个周次 / 10 个节次横向滚时，
-        // 右侧最后一个选项会被切掉一半（日曜日只剩 7px），看起来像坏掉了。
-        Wrap(
-          spacing: InkSpacing.s,
-          runSpacing: InkSpacing.s,
+        Row(
           children: [
-            for (var i = 0; i < names.length; i++)
-              KeyedSubtree(
-                key: focusKey != null && i + 1 == focusValue ? focusKey : null,
-                child: _FilterPill(
+            for (var i = 0; i < names.length; i++) ...[
+              if (i > 0) const SizedBox(width: 5),
+              Expanded(
+                child: _SegCell(
                   label: names[i],
                   selected: set.contains(i + 1),
                   onTap: () => _toggle(set, i + 1),
                 ),
               ),
+            ],
           ],
         ),
       ],
     );
+  }
+
+  /// 周次弹层：4×5 网格多选 + 本周/单双周快捷；确认后才写回页面状态。
+  Future<void> _pickWeeks() async {
+    final temp = <int>{..._weeks};
+    var confirmed = false;
+    await showInkSheet(
+      context,
+      title: '选择周次',
+      child: StatefulBuilder(
+        builder: (sheetCtx, setSheet) {
+          void apply(void Function() fn) => setSheet(fn);
+          final allSingle = temp.length == 10 &&
+              List.generate(10, (i) => i * 2 + 1).every(temp.contains);
+          final allDouble = temp.length == 10 &&
+              List.generate(10, (i) => i * 2 + 2).every(temp.contains);
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: InkSpacing.s,
+                runSpacing: InkSpacing.s,
+                children: [
+                  _FilterPill(
+                    label: '本周',
+                    selected: temp.length == 1 && temp.contains(_currentWeek),
+                    onTap: () => apply(() {
+                      temp
+                        ..clear()
+                        ..add(_currentWeek);
+                    }),
+                  ),
+                  _FilterPill(
+                    label: '单周',
+                    selected: allSingle,
+                    onTap: () => apply(() {
+                      temp
+                        ..clear()
+                        ..addAll([for (var i = 1; i <= 20; i += 2) i]);
+                    }),
+                  ),
+                  _FilterPill(
+                    label: '双周',
+                    selected: allDouble,
+                    onTap: () => apply(() {
+                      temp
+                        ..clear()
+                        ..addAll([for (var i = 2; i <= 20; i += 2) i]);
+                    }),
+                  ),
+                  _FilterPill(
+                    label: '全部',
+                    selected: temp.length == 20,
+                    onTap: () => apply(() {
+                      temp
+                        ..clear()
+                        ..addAll([for (var i = 1; i <= 20; i++) i]);
+                    }),
+                  ),
+                ],
+              ),
+              const SizedBox(height: InkSpacing.l),
+              for (var row = 0; row < 4; row++) ...[
+                if (row > 0) const SizedBox(height: InkSpacing.s),
+                Row(
+                  children: [
+                    for (var col = 0; col < 5; col++) ...[
+                      if (col > 0) const SizedBox(width: InkSpacing.s),
+                      Expanded(
+                        child: _WeekCell(
+                          week: row * 5 + col + 1,
+                          selected: temp.contains(row * 5 + col + 1),
+                          isCurrent: row * 5 + col + 1 == _currentWeek,
+                          onTap: () => apply(() {
+                            final w = row * 5 + col + 1;
+                            if (!temp.remove(w)) temp.add(w);
+                          }),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+              const SizedBox(height: InkSpacing.l),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.of(sheetCtx).pop(),
+                      child: const Text('取消'),
+                    ),
+                  ),
+                  const SizedBox(width: InkSpacing.m),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: () {
+                        confirmed = true;
+                        Navigator.of(sheetCtx).pop();
+                      },
+                      child: Text('确定（${temp.length} 周）'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (confirmed && mounted) setState(() => _weeks..clear()..addAll(temp));
   }
 
   Widget _label(String text) => Text(text, style: context.tsLabel);
@@ -652,19 +814,17 @@ class _FavoriteRoomsPageState extends ConsumerState<FavoriteRoomsPage> {
                     (v) => setState(() => _lh = v),
                   ),
                   const SizedBox(height: InkSpacing.l),
-                  _chips(
-                    '周次（可多选）',
-                    _weeks,
-                    [for (var i = 1; i <= 20; i++) '第 $i 周'],
-                    focusKey: _weekChipKey,
-                    focusValue: _currentWeek,
+                  // 周次 20 项平铺要占 4 行，收成一行摘要 + 弹层多选；
+                  // 星期/节次项数少，各用一行等分格子，点到即选。
+                  _pickerRow('周次', _weeksLabel(), _pickWeeks),
+                  const SizedBox(height: InkSpacing.m),
+                  _segRow(
+                    '星期',
+                    const ['一', '二', '三', '四', '五', '六', '日'],
+                    _weekdays,
                   ),
                   const SizedBox(height: InkSpacing.m),
-                  _chips('星期（可多选）', _weekdays, _dayNames),
-                  const SizedBox(height: InkSpacing.m),
-                  _chips('节次（可多选）', _jcds, [
-                    for (var i = 1; i <= 10; i++) '第 $i 节',
-                  ]),
+                  _segRow('节次', [for (var i = 1; i <= 10; i++) '$i'], _jcds),
                   const SizedBox(height: InkSpacing.l),
                   TextField(
                     controller: _nameCtrl,
@@ -965,6 +1125,111 @@ int _naturalCompare(String a, String b) {
     if (c != 0) return c;
   }
   return ta.length.compareTo(tb.length);
+}
+
+/// 单行等分格子（星期 / 节次）：选中填充主色，未选中用浅底 + 发丝线
+class _SegCell extends StatelessWidget {
+  const _SegCell({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.scheme;
+    final ink = context.ink;
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: AnimatedContainer(
+        duration: InkMotion.fast,
+        curve: InkMotion.standard,
+        height: 38,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: selected ? cs.primary : ink.groupedBackground,
+          borderRadius: BorderRadius.circular(InkRadius.control),
+          border: Border.all(
+            color: selected ? cs.primary : ink.hairline,
+            width: InkStroke.hairline,
+          ),
+        ),
+        child: Text(
+          label,
+          maxLines: 1,
+          style: InkTextStyles.label.copyWith(
+            fontWeight: FontWeight.w600,
+            color: selected ? cs.onPrimary : ink.secondaryLabel,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 周次弹层里的方格：当前周描边标「本周」，选中填充主色
+class _WeekCell extends StatelessWidget {
+  const _WeekCell({
+    required this.week,
+    required this.selected,
+    required this.isCurrent,
+    required this.onTap,
+  });
+
+  final int week;
+  final bool selected;
+  final bool isCurrent;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.scheme;
+    final ink = context.ink;
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: AnimatedContainer(
+        duration: InkMotion.fast,
+        curve: InkMotion.standard,
+        height: 48,
+        decoration: BoxDecoration(
+          color: selected ? cs.primary : ink.groupedBackground,
+          borderRadius: BorderRadius.circular(InkRadius.control),
+          border: Border.all(
+            color: selected || isCurrent ? cs.primary : ink.hairline,
+            width: selected || isCurrent
+                ? InkStroke.emphasized
+                : InkStroke.hairline,
+          ),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              '$week',
+              style: InkTextStyles.label.copyWith(
+                fontWeight: FontWeight.w700,
+                color: selected ? cs.onPrimary : cs.onSurface,
+              ),
+            ),
+            Text(
+              isCurrent ? '本周' : '',
+              style: TextStyle(
+                fontSize: 9,
+                height: 1.2,
+                color: selected ? cs.onPrimary : cs.primary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 /// 筛选胶囊：圆角 + 主色选中态
