@@ -26,7 +26,11 @@
 
 ### 验证
 - `node --check backend/server.js` 通过；`flutter analyze` 无问题；单测 12/12；release arm64 构建通过（34.3MB）。
-- 待部署：NAS 上的 server.js 需重新发布后生效。
+
+### 部署（已完成）
+- NAS `192.168.6.137:/vol1/1000/docker/haipan-api`：先备份 `server.js.bak-ratefix`，再上传新 `server.js`，`docker compose up -d --build` 重建镜像。
+- 校验：容器内 `grep -c sharedIp /app/server.js` = 2；容器 `Up`；`/health` 本机 200、局域网 `192.168.6.137:18080` 200；日志 `haipan api listening on :8080`、`TLS listening on :8443`。
+- 容器内的流量来源是 docker 网桥（`ip=172.22.0.1`），会走「共享 IP」分支，即只按学号限流。
 
 ## 2026-12-01 · Batch136：日志分析遗留项 + WEBVPN 错误不再被隧道兜底掩盖
 
