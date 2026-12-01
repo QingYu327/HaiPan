@@ -78,6 +78,9 @@ class CourseEntry {
   final String zcd; // 周次原文，如 "1-16周"
   final Set<int> weeks;
 
+  /// 是否为用户手动添加的临时课程（只存本机，不来自教务）
+  final bool custom;
+
   const CourseEntry({
     required this.kcmc,
     this.teacher = '',
@@ -87,6 +90,7 @@ class CourseEntry {
     this.endSection = 0,
     this.zcd = '',
     this.weeks = const {},
+    this.custom = false,
   });
 
   bool get isScheduled => weekday > 0 && startSection > 0;
@@ -129,6 +133,7 @@ class CourseEntry {
         'endSection': endSection,
         'zcd': zcd,
         'weeks': weeks.toList(),
+        'custom': custom,
       };
 
   factory CourseEntry.fromJson(Map<String, dynamic> json) => CourseEntry(
@@ -140,6 +145,7 @@ class CourseEntry {
         endSection: (json['endSection'] as num?)?.toInt() ?? 0,
         zcd: _s(json['zcd']),
         weeks: {...((json['weeks'] as List?)?.cast<int>() ?? const <int>[])},
+        custom: json['custom'] == true,
       );
 }
 

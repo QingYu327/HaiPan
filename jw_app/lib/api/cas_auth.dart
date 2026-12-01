@@ -244,6 +244,12 @@ class CasAuthApi {
   String _salt = '';
   bool _prepared = false;
 
+  /// 当前这份登录页参数（execution/lt/盐）是否已经提交过一次。
+  /// 认证中心的登录页参数是一次性的：复用上一次用过的参数提交，会被
+  /// 直接 302 回登录页，表现为「密码正确却提示密码错误」——
+  /// 续期失败后马上手动登录最容易踩到，必须重新拉一张登录页。
+  bool _submittedSincePrepare = false;
+
   /// 多因子验证态：密码已通过，等验证码
   String _mfaUser = '';
   String _mfaType = '4';
@@ -377,6 +383,7 @@ class CasAuthApi {
     );
     _parseLoginPage(html);
     _prepared = true;
+    _submittedSincePrepare = false;
     AppLog.d(
       '登录',
       '认证登录页已解析：salt=${_salt.isEmpty ? '无' : '有(${_salt.trim().length}位)'}, '
@@ -554,6 +561,10 @@ class CasAuthApi {
       'execution': _hidden['execution'] ?? 'e1s1',
     };
     AppLog.d('登录', '提交统一身份认证：$username（验证码 ${captcha.isEmpty ? '无' : '有'}）');
+    // 本次提交后参数即作废：无论成功进多因子还是失败，都不能再复用
+    final reused = _submittedSincePrepare;
+    _submittedSincePrepare = true;
+    _prepared = false;
 
     // 必须带 service：认证中心按请求里的 service 生成票据，缺省会回到登录页
     final loginPath =
@@ -615,6 +626,19 @@ class CasAuthApi {
     }
     final msg = _errorText(html, finalUri);
     AppLog.w('登录', '统一身份认证失败：$msg @${finalUri.path}');
+    // 复用了已经提交过的登录页参数（典型场景：静默续期刚走过一次多因子，
+    // 紧接着手动登录直接提交旧 execution），认证中心会跳回登录页。
+    // 重新拉一张登录页再试一次，避免用户被迫杀掉 App 才能登录。
+    if (reused) {
+      AppLog.w('登录', '检测到复用了已消费的登录页参数，重新获取后重试一次');
+      _prepareFuture = null;
+      _prefetched = null;
+      _salt = '';
+      _hidden.clear();
+      _mfaPending = false;
+      await prepare();
+      return login(username: username, password: password, captcha: captcha);
+    }
     throw AuthException(msg);
   }
 
