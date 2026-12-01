@@ -99,6 +99,26 @@ class ServerConfig {
 
   static int? latencyOf(String base) => _lastMs[base];
 
+  /// 触发 429 限流后的冷却截止时间（base → epoch ms）。
+  /// 多个自建节点在服务端看到的来源 IP 相同、共用同一个限流桶，
+  /// 被限流的节点短时间内再试只会继续吃 429，直接跳过等冷却结束。
+  static final Map<String, int> _coolUntil = {};
+  static const int _coolMs = 5 * 60 * 1000;
+
+  static bool isCooling(String base) {
+    final until = _coolUntil[base];
+    if (until == null) return false;
+    if (DateTime.now().millisecondsSinceEpoch >= until) {
+      _coolUntil.remove(base);
+      return false;
+    }
+    return true;
+  }
+
+  static void coolDown(String base) {
+    _coolUntil[base] = DateTime.now().millisecondsSinceEpoch + _coolMs;
+  }
+
   /// 故障切换顺序：当前入口优先，其余按实测延迟从快到慢，
   /// 没测过的排在最后（同样没测过时保持云端顺序）。
   static List<TunnelEndpoint> get orderedByLatency {

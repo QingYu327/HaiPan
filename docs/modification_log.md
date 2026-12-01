@@ -11,6 +11,23 @@
 > 6. 遗留问题与下一步。
 > 新批次写在最上方（最新在前）。
 
+## 2026-12-01 · Batch137：定位「英文刚需公网兜底」= 设备认证 429 限流
+
+### 现象与证据（17:28 日志）
+- 教务侧**全程走 WEBVPN 成功**：通道选择 WEBVPN → 多因子 → 登录完成 316ms → 课表 700ms / 考试 296ms / 成绩 305ms / 学业 2405ms（较上一版 4509ms 减半）。
+- 唯一失败的是设备认证（统计后端）：深圳 150ms、东莞 157ms、国内直连 321ms 三个节点同时返回 **HTTP 429**，只有 Cloudflare 入口成功（1610ms）。
+
+### 根因
+- 自建节点经 frp/反代转发，服务端 `clientIp()` 拿到的都是同一个内网地址，`device/register` 的 `ipMinute:120` 与 `IP+学号` 维度被全体用户共用，几次重试就把额度打光。
+
+### 修复
+- 服务端 `rateLimited()`：来源地址为回环/内网/未知（`sharedIp()`）时，去掉 IP 维度只按学号限流；`device/register` 的 keyMinute 6→10、keyDay 10→40，`auth/challenge` keyMinute 6→10、keyDay 60→120。
+- 客户端 `ServerConfig.coolDown()` / `isCooling()`：入口返回 429 后冷却 5 分钟，`_authenticate` 跳过冷却中的入口（全都冷却时才按原顺序再试），避免每次都要先撞一遍 429 才轮到可用节点。
+
+### 验证
+- `node --check backend/server.js` 通过；`flutter analyze` 无问题；单测 12/12；release arm64 构建通过（34.3MB）。
+- 待部署：NAS 上的 server.js 需重新发布后生效。
+
 ## 2026-12-01 · Batch136：日志分析遗留项 + WEBVPN 错误不再被隧道兜底掩盖
 
 ### 1. 登录页连通性探测节流

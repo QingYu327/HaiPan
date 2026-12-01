@@ -332,8 +332,8 @@ function verifySignature(xh, data, signatureB64) {
 // 校园网大量学生共用同一个出口 IP，所以按 IP 的额度给得宽，按「IP + 学号」收紧。
 // 登记每人一生一次，额度收紧；挑战码每次登录一次，放宽。
 const RATE = {
-  'device/register': { ipMinute: 120, ipDay: 2000, keyMinute: 6, keyDay: 10 },
-  'auth/challenge': { ipMinute: 600, ipDay: 20000, keyMinute: 6, keyDay: 60 },
+  'device/register': { ipMinute: 120, ipDay: 2000, keyMinute: 10, keyDay: 40 },
+  'auth/challenge': { ipMinute: 600, ipDay: 20000, keyMinute: 10, keyDay: 120 },
 };
 const rateHits = new Map();
 
@@ -343,6 +343,21 @@ function clientIp(req) {
   const xff = req.headers['x-forwarded-for'];
   if (xff) return String(xff).split(',')[0].trim();
   return (req.socket && req.socket.remoteAddress) || 'unknown';
+}
+
+// 内网/回环/未知来源：自建节点（frp、反代、docker 网桥）转发后所有用户
+// 在服务端看到的都是同一个地址，按 IP 计数会让用户互相把额度打光——
+// 这正是「多个节点同时 429、只有 Cloudflare 入口能用」的原因。
+function sharedIp(ip) {
+  if (!ip || ip === 'unknown') return true;
+  return (
+    ip === '127.0.0.1' ||
+    ip === '::1' ||
+    ip === '::ffff:127.0.0.1' ||
+    /^10\./.test(ip) ||
+    /^192\.168\./.test(ip) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(ip)
+  );
 }
 
 function bumpRate(key, now, minuteLimit, dayLimit) {
@@ -368,10 +383,17 @@ function rateLimited(kind, req, xh, now) {
   const rule = RATE[kind];
   if (!rule) return false;
   const ip = clientIp(req);
+  // 共享来源地址时不看 IP 维度，只按学号限流（否则全体用户共用一份额度）
+  const shared = sharedIp(ip);
   const blocked =
-    bumpRate(`${kind}|${ip}`, now, rule.ipMinute, rule.ipDay) ||
-    bumpRate(`${kind}|${ip}|${xh}`, now, rule.keyMinute, rule.keyDay);
-  if (blocked) logLine('WARN', `rate limited kind=${kind} xh=${xh}`);
+    (!shared && bumpRate(`${kind}|${ip}`, now, rule.ipMinute, rule.ipDay)) ||
+    bumpRate(
+      shared ? `${kind}|${xh}` : `${kind}|${ip}|${xh}`,
+      now,
+      rule.keyMinute,
+      rule.keyDay
+    );
+  if (blocked) logLine('WARN', `rate limited kind=${kind} xh=${xh} ip=${ip}`);
   return blocked;
 }
 

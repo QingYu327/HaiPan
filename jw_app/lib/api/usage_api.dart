@@ -166,7 +166,10 @@ class UsageTracker {
         .where((e) => e.base == ServerConfig.activeBase ||
             ServerConfig.latencyOf(e.base) != null)
         .toList();
-    final candidates = alive.isEmpty ? order : alive;
+    var candidates = alive.isEmpty ? order : alive;
+    // 刚被限流的入口先跳过；全都限流时再按原顺序试一遍
+    final cooled = candidates.where((e) => !ServerConfig.isCooling(e.base)).toList();
+    if (cooled.isNotEmpty) candidates = cooled;
     if (alive.length != order.length) {
       AppLog.w(
         '认证',
@@ -191,6 +194,10 @@ class UsageTracker {
       } catch (err) {
         // 业务拒绝（白名单/换绑）换入口也没用，直接抛给界面
         if (err is AccessDeniedException) rethrow;
+        // 429 是限流：该入口先冷却 5 分钟，避免下次又白跑一遍
+        if (err is DioException && err.response?.statusCode == 429) {
+          ServerConfig.coolDown(e.base);
+        }
         // 每个入口的失败原因单独记一条 W：排查「端口通道为什么不可用」时
         // 能直接看到是超时、证书、还是服务端错误，而不是只有最终兜底结果。
         final ms = ServerConfig.latencyOf(e.base);
