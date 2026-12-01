@@ -494,11 +494,38 @@ class SessionNotifier extends Notifier<SessionState> {
     // 只清直连通道的旧会话：官方通道的会话留着，换网络环境时可以直接复用
     await client.disableWfw();
     await client.clearChannelCookies(wfw: false);
-    await client.saveCookies(cookies);
-    final ok = await client.probeLoggedIn();
+    // 换票成功 ≠ 教务子会话已就绪：校园网下教务偶发要 1~2 秒才把票落成会话，
+    // 紧接着探针会拿到 302/异常，被误判成「未建立会话」，用户只能重发验证码。
+    // 按 1s、2s 退避重试两次，仍失败才判失败（与官方通道的处理保持一致）。
+    var ok = false;
+    Object? last;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      await client.saveCookies(cookies);
+      try {
+        ok = await client.probeLoggedIn();
+        last = null;
+      } catch (e) {
+        // 网络异常不等于未登录，先记下来，重试仍失败再判
+        last = e;
+        ok = false;
+      }
+      if (ok) break;
+      if (attempt < 2) {
+        AppLog.w(
+          '会话',
+          '统一身份认证后教务会话未就绪，${attempt + 1}s 后重试（第 ${attempt + 1} 次）',
+        );
+        await Future<void>.delayed(Duration(seconds: attempt + 1));
+      }
+    }
     if (!ok) {
       await client.clearChannelCookies(wfw: false);
-      AppLog.feature('登录', ok: false, ms: sw.elapsedMilliseconds, detail: '统一身份认证');
+      AppLog.feature(
+        '登录',
+        ok: false,
+        ms: sw.elapsedMilliseconds,
+        detail: last == null ? '统一身份认证' : '统一身份认证 · $last',
+      );
       throw AuthException('统一身份认证未建立会话，请重试');
     }
     AppLog.feature('登录', ok: true, ms: sw.elapsedMilliseconds, detail: '统一身份认证');

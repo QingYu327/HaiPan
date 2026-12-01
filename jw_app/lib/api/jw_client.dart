@@ -379,7 +379,15 @@ class JwClient {
             e.type == DioExceptionType.connectionError ||
             e.type == DioExceptionType.receiveTimeout ||
             e.type == DioExceptionType.sendTimeout;
-        if (!transient) return false;
+        if (!transient) {
+          // 302 已在上面单独处理；其余 4xx / 未知异常同样判「未登录」，
+          // 但要留痕，否则线上只看到「未建立会话」，查不出是哪个状态码。
+          AppLog.d(
+            '网络',
+            '登录态探针：${code > 0 ? 'HTTP $code' : e.type.name} → 判定未登录',
+          );
+          return false;
+        }
         if (attempt < 2) {
           AppLog.d(
             '网络',
