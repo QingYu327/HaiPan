@@ -219,6 +219,10 @@ class _JwAppState extends ConsumerState<JwApp> {
       builder: (context, child) {
         // 全局字体缩放 + 宣纸底。
         // builder 里必须包一层 Material，否则 TextField 会出现双下划线。
+        //
+        // 这里刻意**不**叠加系统文字缩放：课表是固定行高网格，实测系统 1.3x
+        // 会让课程卡文字被截成两三行、并与底部导航重叠。字号统一由
+        // 「设置 → 字体大小」控制，既能放大，也不会破坏密集布局。
         return Material(
           type: MaterialType.transparency,
           child: InkBackground(
