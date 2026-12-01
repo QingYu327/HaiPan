@@ -16,6 +16,7 @@ import '../util/auto_login.dart';
 import '../util/campus_tunnel.dart';
 import '../util/lesson_notifier.dart';
 import '../util/local_cache.dart';
+import '../util/network_info.dart';
 import '../util/term_utils.dart';
 import '../util/webview_proxy.dart';
 import 'data_providers.dart';
@@ -484,7 +485,24 @@ class SessionNotifier extends Notifier<SessionState> {
     try {
       final client = ref.read(jwClientProvider);
       final tunnel = ref.read(campusTunnelProvider);
-      final used = await tunnel.adapt(client, xh: user);
+      // 校外优先复用教务 WEBVPN 的既有会话（与换网自愈保持同一顺序）：
+      // 有 wfw 域 Cookie 才尝试，没有直接跳过，不会白等探测。
+      // 校园网内不试 WEBVPN——校内网关不代理教务。
+      final cellular = await NetworkInfo.isCellularOnly();
+      final campus = !cellular && await tunnel.probeCampusNow();
+      if (!client.wfwMode && !campus) {
+        try {
+          if (await client.switchToOtherChannelIfAlive()) {
+            client.clearProxy();
+          }
+        } catch (e) {
+          AppLog.d('会话', '续期前 WEBVPN 会话探测异常：$e');
+        }
+      }
+      var used = false;
+      if (!client.wfwMode) {
+        used = await tunnel.adapt(client, xh: user);
+      }
       final cas = ref.read(casAuthProvider);
       // 认证根必须与当前通道一致：官方通道用 wfw 域，直连/隧道用裸 authserver。
       // 否则会拿 wfw 域的 Cookie 去建直连会话，续期完仍然判为未登录。
