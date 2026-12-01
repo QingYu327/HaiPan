@@ -265,7 +265,16 @@ class JwClient {
           },
         ),
       );
-      if (_wfw) resp = await _followHealed(resp);
+      if (_wfw) {
+        resp = await _followHealed(resp);
+        // 官方通道放行了所有状态码，网关 5xx 会原样返回错误页。
+        // 提前拦下来，避免错误页被业务层当成数据解析、报成「格式异常」。
+        final code = resp.statusCode ?? 0;
+        if (code >= 400) {
+          AppLog.w('网络', 'POST $path → $code（官方通道）');
+          throw Exception('教务接口暂时不可用（HTTP $code）');
+        }
+      }
       AppLog.d('网络', 'POST $path → ${resp.statusCode}（${sw.elapsedMilliseconds}ms）');
       return resp;
     } on DioException catch (e) {

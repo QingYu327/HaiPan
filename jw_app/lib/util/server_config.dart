@@ -63,6 +63,7 @@ class ServerConfig {
   static const _kActive = 'server.active';
   static const _kAutoAt = 'server.auto_at';
   static const _kUserChoice = 'server.user_choice';
+  static const _kMs = 'server.ms';
 
   /// 云端下发的默认入口（管理端统一调度；新装的启动入口不再写死在代码里）
   static String cloudDefault = '';
@@ -92,6 +93,39 @@ class ServerConfig {
         ...endpoints.where((e) => e.base != active.base),
       ];
 
+  /// 各入口最近一次实测延迟（base → ms），随选路结果持久化。
+  /// 故障切换要按延迟挑，而不是按云端列表顺序挑。
+  static final Map<String, int> _lastMs = {};
+
+  static int? latencyOf(String base) => _lastMs[base];
+
+  /// 故障切换顺序：当前入口优先，其余按实测延迟从快到慢，
+  /// 没测过的排在最后（同样没测过时保持云端顺序）。
+  static List<TunnelEndpoint> get orderedByLatency {
+    final rest = endpoints.where((e) => e.base != active.base).toList()
+      ..sort((a, b) {
+        final x = _lastMs[a.base] ?? 1 << 30;
+        final y = _lastMs[b.base] ?? 1 << 30;
+        return x.compareTo(y);
+      });
+    return [active, ...rest];
+  }
+
+  /// 认证失败兜底用的顺序：延迟未知的入口先并行测一轮再排序，
+  /// 保证「下一个试谁」是最快的那个，而不是云端列表里的下一个。
+  static Future<List<TunnelEndpoint>> failoverOrder() async {
+    final unknown = endpoints
+        .where((e) => e.base != active.base && !_lastMs.containsKey(e.base))
+        .toList();
+    if (unknown.isNotEmpty) {
+      await Future.wait([
+        for (final e in unknown) ping(e),
+      ]);
+      unawaited(_persistMs());
+    }
+    return orderedByLatency;
+  }
+
   static String get apiBase => active.base;
 
   /// 启动时先读本地缓存，再异步从云端同步（失败静默）。
@@ -111,6 +145,16 @@ class ServerConfig {
           ? saved
           : endpoints.first.base;
       _userChoice = p.getBool(_kUserChoice) ?? false;
+      final ms = p.getString(_kMs);
+      if (ms != null && ms.isNotEmpty) {
+        final map = jsonDecode(ms);
+        if (map is Map) {
+          for (final e in map.entries) {
+            final v = e.value;
+            if (v is num) _lastMs['${e.key}'] = v.toInt();
+          }
+        }
+      }
     } catch (_) {
       // 缓存损坏时继续用默认入口
     }
@@ -163,6 +207,7 @@ class ServerConfig {
         );
       }
       await p.setInt(_kAutoAt, now);
+      await _persistMs(p);
     } catch (_) {
       // 测速失败时保持当前入口
     } finally {
@@ -228,8 +273,13 @@ class ServerConfig {
       final res = await req.close().timeout(const Duration(seconds: 6));
       await res.drain<void>().timeout(const Duration(seconds: 6));
       // 只要能拿到 HTTP 响应就说明入口可达；5xx 视为异常
-      if (res.statusCode >= 500) return null;
-      return sw.elapsedMilliseconds;
+      if (res.statusCode >= 500) {
+        _lastMs.remove(e.base);
+        return null;
+      }
+      final ms = sw.elapsedMilliseconds;
+      _lastMs[e.base] = ms;
+      return ms;
     } catch (_) {
       return null;
     } finally {
@@ -284,6 +334,14 @@ class ServerConfig {
         jsonEncode([for (final e in endpoints) e.toJson()]),
       );
       await p.setString(_kActive, activeBase);
+      await _persistMs(p);
+    } catch (_) {}
+  }
+
+  static Future<void> _persistMs([SharedPreferences? prefs]) async {
+    try {
+      final p = prefs ?? await SharedPreferences.getInstance();
+      await p.setString(_kMs, jsonEncode(_lastMs));
     } catch (_) {}
   }
 

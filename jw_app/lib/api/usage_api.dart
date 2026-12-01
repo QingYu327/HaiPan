@@ -158,12 +158,18 @@ class UsageTracker {
     final pub = await DeviceAuth.publicKey();
     if (pub.isEmpty) throw StateError('设备密钥不可用');
     Object? last;
-    // 任一入口可达即可完成认证；成功后把该入口设为当前入口
-    for (final e in ServerConfig.ordered) {
+    // 任一入口可达即可完成认证；成功后把该入口设为当前入口。
+    // 候选按实测延迟排序，兜底优先用最快的节点（而不是云端列表里下一条）。
+    for (final e in await ServerConfig.failoverOrder()) {
       try {
         await _authenticateAt(e.base, xh, pub);
         if (e.base != ServerConfig.activeBase) {
-          AppLog.w('认证', '当前入口不可达，已切换到 ${e.base}');
+          final ms = ServerConfig.latencyOf(e.base);
+          AppLog.w(
+            '认证',
+            '当前入口不可达，已切换到 ${e.name}'
+            '${ms == null ? '' : '（$ms ms）'}',
+          );
           await ServerConfig.setActive(e.base);
         }
         AppLog.d('认证', '设备认证成功：$xh');

@@ -110,7 +110,8 @@ class TimetableNotifier extends AsyncNotifier<Timetable> {
       final t = await RefreshGate.instance.run(() => _fetch(term, key));
       if (_key == key) state = AsyncValue.data(t);
     } catch (e) {
-      AppLog.e('课表', '${term.shortLabel} 后台刷新失败：$e');
+      // 后台刷新失败有本地缓存兜底，用户看到的是旧数据，不算错误
+      AppLog.w('课表', '${term.shortLabel} 后台刷新失败：$e');
     }
   }
 
@@ -210,7 +211,7 @@ class GradesNotifier extends AsyncNotifier<(List<Grade>, GradeSummary)> {
       final d = await RefreshGate.instance.run(() => _fetch(term, key));
       if (_key == key) state = AsyncValue.data(d);
     } catch (e) {
-      AppLog.e('成绩', '${term.shortLabel} 后台刷新失败：$e');
+      AppLog.w('成绩', '${term.shortLabel} 后台刷新失败：$e');
     }
   }
 
@@ -299,7 +300,7 @@ class ExamsNotifier extends AsyncNotifier<List<Exam>> {
       final list = await RefreshGate.instance.run(() => _fetch(term, key));
       if (_key == key) state = AsyncValue.data(list);
     } catch (e) {
-      AppLog.e('考试', '${term.shortLabel} 后台刷新失败：$e');
+      AppLog.w('考试', '${term.shortLabel} 后台刷新失败：$e');
     }
   }
 

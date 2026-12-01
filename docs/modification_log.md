@@ -11,6 +11,21 @@
 > 6. 遗留问题与下一步。
 > 新批次写在最上方（最新在前）。
 
+## 2026-12-01 · Batch135：网关 5xx 不再被误判为「数据格式异常」；入口故障切换按实测延迟选最快
+
+### 1. 课表 502 误报格式异常
+- `JwClient.postData`：官方通道放行所有状态码，网关 5xx 的错误页会原样返回给业务层解析。现在在 POST 返回后统一拦截 `statusCode >= 400`，抛出「教务接口暂时不可用（HTTP xxx）」并记 W，不再抛「课表数据格式异常」。
+- `data_providers._silentRefresh`：课表/成绩/考试的后台刷新失败从 E 降为 W——这三条都有本地缓存兜底，用户看到的是旧数据，不是故障。
+
+### 2. 兜底入口改为按延迟选最快
+- 原逻辑 `_authenticate` 按 `ServerConfig.ordered`（当前入口 + 云端列表顺序）逐条试，当前入口失败后试的是「列表里的下一条」，而不是最快的节点，所以 16:36 那次落到了 `haipan-api.cjhong.top`。
+- `ServerConfig` 新增实测延迟缓存 `_lastMs`（随选路结果持久化到 `server.ms`）：`ping()` 成功即记录，`autoSelect()` 结束时落盘，启动时读回。
+- 新增 `orderedByLatency`（当前优先，其余按实测延迟升序，未测过排最后）与 `failoverOrder()`（延迟未知的候选先并行测一轮再排序）。
+- `UsageApi._authenticate` 改用 `failoverOrder()`，日志同时打印选中节点的名称与延迟。
+
+### 验证
+- `flutter analyze`：No issues found；单测 12/12；release arm64 构建通过（34.3MB）。
+
 ## 2026-12-01 · Batch134：修复续期后「密码正确却提示错误」
 
 ### 根因
