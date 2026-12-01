@@ -171,35 +171,78 @@ class SessionNotifier extends Notifier<SessionState> {
     final client = ref.read(jwClientProvider);
     final tunnel = ref.read(campusTunnelProvider);
     final username = state.savedUsername;
+
+    // 先判定身处哪种网络：校园网内直连最快，校外则优先学校官方 WEBVPN，
+    // 两者都不可用时才建自建隧道（用户要求：先 WEBVPN，不行再隧道）。
+    var campus = false;
     try {
-      await tunnel.adapt(client, xh: username);
+      campus = await tunnel.probeCampusNow();
     } catch (e) {
-      AppLog.w('会话', '恢复时通道自适应失败：$e');
+      AppLog.d('会话', '校园网探测异常：$e');
     }
-    try {
-      if (await client.probeLoggedIn()) return true;
-    } catch (e) {
-      AppLog.d('会话', '恢复探测异常：$e');
-    }
-    // 已经回到校园网却仍挂在官方通道：直连更快，先切回来再试
-    if (client.wfwMode) {
+
+    if (!campus) {
+      // 隧道已经跑起来且不是官方通道模式：先确认现有会话，能续上就不用切换
+      if (tunnel.isRunning && !client.wfwMode) {
+        try {
+          if (await client.probeLoggedIn()) return true;
+        } catch (_) {
+          // 继续按 WEBVPN → 隧道的顺序恢复
+        }
+      }
+      // 校外：当前已经挂在 WEBVPN 上时先确认会话是否还有效
+      if (client.wfwMode) {
+        try {
+          if (await client.probeLoggedIn()) return true;
+        } catch (_) {
+          // 网络异常继续往下走
+        }
+      }
+      // 优先复用 WEBVPN 通道的既有会话（wfw 域的 Cookie 跨网络仍然有效）
       try {
-        if (await tunnel.probeCampusNow()) {
-          await client.disableWfw();
+        if (await client.switchToOtherChannelIfAlive()) {
           client.clearProxy();
+          await tunnel.stop();
           await WebViewProxy.clear();
-          if (await client.probeLoggedIn()) {
-            await _syncLoginChannel();
-            _invalidateData();
-            AppLog.d('会话', '已回到校园网，会话改走直连');
-            return true;
-          }
+          await _syncLoginChannel();
+          _invalidateData();
+          AppLog.d('会话', '校外优先复用教务 WEBVPN 会话，保持在线');
+          return true;
         }
       } catch (e) {
-        AppLog.w('会话', '会话切回直连失败：$e');
+        AppLog.w('会话', 'WEBVPN 会话探测失败：$e');
       }
+      // WEBVPN 没有可用会话：再建自建隧道，用 jw 域既存 Cookie 直接续上
+      try {
+        await tunnel.adapt(client, xh: username);
+        if (await client.probeLoggedIn()) {
+          await _syncLoginChannel();
+          _invalidateData();
+          AppLog.d('会话', '已切到公网通道，会话保持在线');
+          return true;
+        }
+      } catch (e) {
+        AppLog.w('会话', '切换公网通道失败：$e');
+      }
+      return _tryAutoRelogin(username);
     }
-    // 另一条通道可能仍持有有效会话（跨网络环境最主要的一种恢复）
+
+    // 校园网内：直连优先，同时把可能残留的隧道与官方通道模式清掉
+    try {
+      await tunnel.stop();
+      client.clearProxy();
+      await client.disableWfw();
+      await WebViewProxy.clear();
+      if (await client.probeLoggedIn()) {
+        await _syncLoginChannel();
+        _invalidateData();
+        AppLog.d('会话', '已回到校园网，会话改走直连');
+        return true;
+      }
+    } catch (e) {
+      AppLog.w('会话', '会话切回直连失败：$e');
+    }
+    // 直连也不可用（教务故障等）：最后再看官方通道的会话
     try {
       if (await client.switchToOtherChannelIfAlive()) {
         await WebViewProxy.clear();

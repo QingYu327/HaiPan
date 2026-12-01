@@ -11,6 +11,24 @@
 > 6. 遗留问题与下一步。
 > 新批次写在最上方（最新在前）。
 
+## 2026-12-01 · Batch132：跨网恢复顺序改为「教务 WEBVPN → 自建隧道」
+
+### 恢复顺序
+`SessionNotifier._doRecoverSession()` 重写为按网络类型走两条独立链路：
+
+- 先 `probeCampusNow()` 判定网络。
+- **校外**：隧道已在跑且非官方模式 → 先确认既有会话；否则优先 `switchToOtherChannelIfAlive()` 复用 WEBVPN 会话（成功即 `clearProxy()` + `tunnel.stop()`）；WEBVPN 不可用才 `tunnel.adapt()` 建隧道，用 jw 域既存 Cookie 直接续上；最后才静默续期。
+- **校园网**：`tunnel.stop()` + `disableWfw()` + 直连探测；直连不可用时再看官方通道会话；最后静默续期。
+
+### 精确判定
+- `JwClient.switchToOtherChannelIfAlive()` 增加前置检查：目标通道的 CookieJar 为空（从未登录过该通道）直接返回 false，不再白探 6 秒。
+- 切换到官方通道后清零本地代理端口，避免残留旧隧道端口。
+- 登录页选择直连 / WEBVPN 时 `tunnel.stop()`，两条通道不同时运行。
+
+### 验证
+- `flutter analyze`：No issues found；`flutter test test/wfw_url_heal_test.dart`：12/12。
+- release arm64 构建通过（34.3MB）。
+
 ## 2026-12-01 · Batch131：按真机日志修复登录通道判定（五项）
 
 ### 1. 校园网与教务 WEBVPN 互斥（P0）

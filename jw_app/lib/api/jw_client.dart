@@ -380,6 +380,14 @@ class JwClient {
     final jar = _jar;
     if (jar == null) return false;
     final nextWfw = !_wfw;
+    // 从未登录过目标通道（jar 里没有该域 Cookie）就不必白探一轮
+    try {
+      final target = Uri.parse(nextWfw ? wfwBase : base);
+      final existing = await jar.loadForRequest(target);
+      if (existing.isEmpty) return false;
+    } catch (_) {
+      // 读取失败按可探测处理
+    }
     final prevProxy = _proxyPort;
     // 独立 Dio：探测失败不会污染主连接的 baseUrl / 连接池
     final probe = Dio(
