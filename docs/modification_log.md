@@ -11,6 +11,32 @@
 > 6. 遗留问题与下一步。
 > 新批次写在最上方（最新在前）。
 
+## 2026-12-01 · Batch138：文档页菜单按钮去圆框 + 真机（移动流量）debug 复测
+
+### 范围与文件
+- 官网：`site/assets/pages.css`（`.menu-btn`）、`site/docs.html`、`site/notes.html`（`pages.css` 缓存版本号）；无客户端代码改动。
+
+### 改动
+- `.menu-btn` 从 `border: 1px solid var(--line); border-radius: 999px; background: var(--card)` 改为 `border: 0; border-radius: 0; background: transparent`，`hover` 只变色不再改边框，与首页 `.icon` 的「无框图标按钮」保持一致。
+- 文档页/注意事项页引用的样式版本号 `?v=4149` → `?v=4201`，避免 Netlify CDN 与浏览器继续命中旧 CSS。
+
+### 原因
+- 上一版只改了 `index.html` 的内联样式，`docs.html` / `notes.html` 走的是共享的 `pages.css`，旧规则里仍带 `1px` 描边 + `999px` 圆角，所以那两页的收纳菜单还留着一圈圆框。
+
+### 验证
+- 线上 `https://haipan.netlify.app/assets/pages.css` 已确认 `.menu-btn` 为 `border: 0; border-radius: 0`，`docs.html` 引用 `?v=4201`。
+
+### 真机复测（Redmi `d4b532b4`，电信移动流量，debug arm64，versionCode 4201）
+- 校外走「教务 WEBVPN」全流程成功：选通道 → 多因子 → 登录完成 392ms → 课表 822ms / 学籍 942ms；期间一次多因子提交撞到网关 `HTTP 502`，客户端自动重试后成功。
+- 设备认证与统计：`设备认证成功`、`上报成功 status=200`、`Worker 上报成功 status=200`，**全程没有出现 429**，说明 Batch137 的共享来源限流修复生效。
+- 后台握手成功保持在线，小组件同步 43 门课 / 8 场考试，上课提醒 29 条、考试提醒 18 条已排。
+- 提醒诊断提示两项待用户处理：**通知权限为关闭**、**电池优化未加白名单**。
+
+### 发布
+- 主仓库 `QingYu327/HaiPan`：`6e2c692`（样式）、`13939e3`（版本号），`main` 已推送。
+- 官网仓库 `QingYu327/haipan-website`：`77993bb`（main，Netlify 自动部署生效）。
+- 发布时本机 `github.com:443` 解析到被阻断的 IP（`20.205.243.166`），改用临时本地 CONNECT 代理把流量定向到可用 IP（`140.82.113.4`）完成推送；`api.github.com` / `codeload.github.com` 本身可直连，仅 `github.com` 主站受影响。
+
 ## 2026-12-01 · Batch137：定位「英文刚需公网兜底」= 设备认证 429 限流
 
 ### 现象与证据（17:28 日志）
