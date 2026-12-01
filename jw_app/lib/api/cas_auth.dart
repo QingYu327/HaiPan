@@ -851,29 +851,41 @@ class CasAuthApi {
     final trimmed = code.trim();
     if (trimmed.isEmpty) throw AuthException('请输入验证码');
     await _sendBfp();
-    final resp = await _dio.post(
-      '/authserver/reAuthCheck/reAuthSubmit.do',
-      data: {
-        'service': _mfaService,
-        'reAuthType': _mfaType,
-        'isMultifactor': 'true',
-        'password': '',
-        'dynamicCode': trimmed,
-        'uuid': '',
-        'answer1': '',
-        'answer2': '',
-        'otpCode': '',
-        'skipTmpReAuth': 'true',
-      },
-      options: Options(
-        contentType: Headers.formUrlEncodedContentType,
-        responseType: ResponseType.plain,
-        // 响应是 AJAX JSON，不会自带 302；换票要自己发起
-        followRedirects: false,
-        validateStatus: (s) => s != null && s < 600,
-        headers: _xhrHeaders,
-      ),
-    );
+    late Response<dynamic> resp;
+    // 网关 5xx 多为瞬时故障（实测偶发 502）。此时验证码还没被消费，
+    // 直接重试即可，不必让用户重新发短信、重新填一次验证码。
+    for (var attempt = 1;; attempt++) {
+      resp = await _dio.post(
+        '/authserver/reAuthCheck/reAuthSubmit.do',
+        data: {
+          'service': _mfaService,
+          'reAuthType': _mfaType,
+          'isMultifactor': 'true',
+          'password': '',
+          'dynamicCode': trimmed,
+          'uuid': '',
+          'answer1': '',
+          'answer2': '',
+          'otpCode': '',
+          'skipTmpReAuth': 'true',
+        },
+        options: Options(
+          contentType: Headers.formUrlEncodedContentType,
+          responseType: ResponseType.plain,
+          // 响应是 AJAX JSON，不会自带 302；换票要自己发起
+          followRedirects: false,
+          validateStatus: (s) => s != null && s < 600,
+          headers: _xhrHeaders,
+        ),
+      );
+      final code = resp.statusCode ?? 0;
+      if (code < 500 || attempt >= 3) break;
+      AppLog.w(
+        '登录',
+        '多因子提交遇到 HTTP $code，${400 * attempt}ms 后重试（第 $attempt 次）',
+      );
+      await Future<void>.delayed(Duration(milliseconds: 400 * attempt));
+    }
     final body = resp.data is String ? resp.data as String : '';
     final brief = body.replaceAll(RegExp(r'\s+'), ' ');
     AppLog.d(

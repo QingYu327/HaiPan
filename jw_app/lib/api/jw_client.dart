@@ -55,6 +55,10 @@ class JwClient {
 
   /// 上一次「复用另一条通道会话」失败的原因，用于日志定位是没会话还是探测失败。
   String? lastChannelProbeError;
+
+  /// 上一次登录态探测是否因网络问题失败（超时/连接失败），
+  /// 而不是服务端明确回了「未登录」。会话层据此区分「真的过期」与「网络抖动」。
+  bool lastProbeNetworkError = false;
   static const _kPrefWfw = 'jw.wfw';
 
   /// 桌面 UA：正方页面与学校零信任网关在移动端 UA 下会降级渲染甚至拿不到数据，
@@ -106,6 +110,12 @@ class JwClient {
           // 302 被拦截时（followRedirects=false 的探针除外）也视为会话过期
           if (e.response?.statusCode == 302) {
             final path = e.requestOptions.path;
+            // 探针的 302 本身就是「待判定」的结果，交给 probeLoggedIn 给结论。
+            // 在这里触发自愈的话，网关一次正常的换票跳转就会弹出「登录已过期」
+            // ——实测 18:29 就是这样误判的（20 秒后同一份 Cookie 仍然有效）。
+            if (e.requestOptions.extra[_kHop] == true) {
+              return handler.next(e);
+            }
             if (!path.contains('login')) {
               // 先让会话层尝试自愈（换通道 / 静默续期），失败才会提示用户
               onSessionExpired?.call();
@@ -337,6 +347,7 @@ class JwClient {
   /// 登录态探针：请求一个需要登录的页面，302 → 未登录
   Future<bool> probeLoggedIn() async {
     await ready;
+    lastProbeNetworkError = false;
     try {
       final resp = await dio.get(
         '/kbcx/xskbcx_cxXsgrkbIndex.html',
@@ -372,9 +383,19 @@ class JwClient {
       AppLog.d('网络', '登录态探针：已登录');
       return true;
     } on DioException catch (e) {
+      // 探针用 followRedirects=false 判定 302，这里补一条日志：
+      // 官方通道下 302 往往只是网关要换票，不代表真的掉登录。
+      if (e.response?.statusCode == 302) {
+        AppLog.d(
+          '网络',
+          '登录态探针：302 → ${e.response?.headers.value('location') ?? '-'}',
+        );
+        return false;
+      }
       // 网络异常不能误判为未登录
       if (e.type == DioExceptionType.connectionTimeout ||
           e.type == DioExceptionType.connectionError) {
+        lastProbeNetworkError = true;
         rethrow;
       }
       return false;
@@ -493,6 +514,38 @@ class JwClient {
     } catch (e) {
       AppLog.w('通道', '官方通道预热失败：$e');
     }
+  }
+
+  /// 官方通道「重新入站」：用网关门户页走一遍完整跳转链，
+  /// 在不重新输入密码 / 短信验证码的前提下换回一个可用的教务子会话。
+  ///
+  /// 场景：门户会话（WFWSESSID 等）还在，但教务侧 JSESSIONID 已过期，
+  /// 现象是「用一会儿就提示登录过期，杀掉后台重进又好了」——
+  /// 冷启动时重新走门户跳转链即可自愈，运行期却没人做这一步。
+  /// 返回结束时是否已确认登录。
+  Future<bool> reenterWfw() async {
+    await ready;
+    if (!_wfw) return false;
+    try {
+      final r = await dio.get<dynamic>(
+        '$_wfwPrefix/',
+        options: Options(
+          responseType: ResponseType.plain,
+          followRedirects: false,
+          validateStatus: (_) => true,
+          headers: {'Referer': '$wfwBase/'},
+          // 重新入站过程中的中间页可能是登录页，这里不判定会话过期，
+          // 交给后面的探测给结论，避免触发递归自愈。
+          extra: {_kWarmUp: true, _kHop: true},
+        ),
+      );
+      AppLog.d('通道', '官方通道重新入站 ${r.statusCode} ${_briefPath(r)}');
+      await _followHealed(r);
+    } catch (e) {
+      AppLog.w('通道', '官方通道重新入站失败：$e');
+      return false;
+    }
+    return probeLoggedIn();
   }
 
   /// 诊断日志用：请求最终落点（去掉查询串，避免 ticket 进日志）

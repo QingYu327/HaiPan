@@ -17,6 +17,7 @@ import '../../theme/ink_tokens.dart';
 import '../../util/app_log.dart';
 import '../../util/auto_login.dart';
 import '../../util/campus_tunnel.dart';
+import '../../util/network_info.dart';
 import '../../util/server_config.dart';
 import '../../util/webview_proxy.dart';
 import '../widgets/app_icons.dart';
@@ -196,6 +197,11 @@ class _LoginPageState extends ConsumerState<LoginPage>
     _probeTick.value++;
     await Future.wait([
       _probeChannel(LoginChannel.direct, () async {
+        // 移动数据下教务 443 必然不可达：直接判不可用，
+        // 不必为一次注定超时的探测等满 1.8 秒。
+        if (await NetworkInfo.isCellularOnly()) {
+          return (false, null, '移动数据不可直连');
+        }
         final sw = Stopwatch()..start();
         final ok = await ref.read(campusTunnelProvider).probeCampusNow();
         return (ok, ok ? sw.elapsedMilliseconds : null, ok ? null : '教务不可达');
@@ -424,8 +430,10 @@ class _LoginPageState extends ConsumerState<LoginPage>
         _networkReady = true;
         AppLog.d('登录', '通道选择：校园网直连');
       case LoginChannel.wfw:
-        // 校园网内网关不代理教务，选了也登不上：直接引导换直连
-        if (await tunnel.probeCampusNow()) {
+        // 校园网内网关不代理教务，选了也登不上：直接引导换直连。
+        // 移动数据下必然不在校园网，省掉这次注定超时的 1.8s 探测。
+        if (!await NetworkInfo.isCellularOnly() &&
+            await tunnel.probeCampusNow()) {
           throw AuthException('校园网内请使用「校园网直连」，教务 WEBVPN 仅在校园网外可用');
         }
         _useWfw = true;

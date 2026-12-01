@@ -141,14 +141,14 @@ class LessonNotifier {
     }
   }
 
-  /// 打开「电池优化白名单」授权页（国产 ROM 后台限制可能导致提醒不触发）
-  static Future<void> requestBatteryOpt() async {
-    if (!kIsWeb && Platform.isAndroid) {
-      try {
-        await _ch.invokeMethod('requestBatteryOpt');
-      } catch (_) {
-        // 系统设置不可用时忽略
-      }
+  /// 打开「电池优化白名单」授权页（国产 ROM 后台限制可能导致提醒不触发）。
+  /// 返回 false 表示系统页面没能打开（例如 MIUI 丢弃了标准 Intent）。
+  static Future<bool> requestBatteryOpt() async {
+    if (kIsWeb || !Platform.isAndroid) return false;
+    try {
+      return await _ch.invokeMethod<bool>('requestBatteryOpt') ?? false;
+    } catch (_) {
+      return false;
     }
   }
 

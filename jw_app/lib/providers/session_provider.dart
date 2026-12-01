@@ -140,10 +140,20 @@ class SessionNotifier extends Notifier<SessionState> {
       AppLog.w('会话', '会话自愈异常：$e');
     }
     if (ok) {
+      _netFailStreak = 0;
       AppLog.d('会话', '会话已自动恢复，无需用户重新登录');
       return;
     }
     if (state.status != SessionStatus.loggedIn) return;
+    // 探测本身因超时/连不上失败时，先别急着判「登录过期」：
+    // 这时弹续期只会把用户赶去走多因子，而网络恢复后心跳多半能自己接上。
+    // 连续失败 3 次（约 15 分钟）才认账，避免把真实过期一直盖住。
+    if (ref.read(jwClientProvider).lastProbeNetworkError) {
+      _netFailStreak += 1;
+      AppLog.w('会话', '会话探测网络异常（连续 $_netFailStreak 次），暂不判定过期');
+      if (_netFailStreak < 3) return;
+    }
+    _netFailStreak = 0;
     AppLog.w('会话', '两条通道的会话都已失效，保留主页面并提示续期');
     state = state.copyWith(
       status: SessionStatus.loggedOut,
@@ -151,6 +161,9 @@ class SessionNotifier extends Notifier<SessionState> {
     );
     ref.read(sessionExpiredSignalProvider.notifier).state++;
   }
+
+  /// 会话探测连续因网络异常失败的次数（判定「过期」前的容忍窗口）
+  int _netFailStreak = 0;
 
   /// 网络环境切换后的会话自愈。
   ///
@@ -177,7 +190,9 @@ class SessionNotifier extends Notifier<SessionState> {
     // 两者都不可用时才建自建隧道（用户要求：先 WEBVPN，不行再隧道）。
     var campus = false;
     try {
-      campus = await tunnel.probeCampusNow();
+      // 移动数据下不可能在校园网，省掉一次注定超时的 1.8s 探测
+      campus =
+          !await NetworkInfo.isCellularOnly() && await tunnel.probeCampusNow();
     } catch (e) {
       AppLog.d('会话', '校园网探测异常：$e');
     }
@@ -198,10 +213,35 @@ class SessionNotifier extends Notifier<SessionState> {
         } catch (_) {
           // 网络异常继续往下走
         }
+        // 教务子会话过期、但网关门户仍然在线：重新走一遍门户跳转链，
+        // 多数情况不需要用户再输密码或短信验证码就能换回会话。
+        try {
+          if (await client.reenterWfw()) {
+            AppLog.d('会话', '官方通道重新入站成功，会话已恢复');
+            _invalidateData();
+            return true;
+          }
+          AppLog.w('会话', '官方通道重新入站后仍未登录，门户会话可能也已过期');
+        } catch (e) {
+          AppLog.w('会话', '官方通道重新入站异常：$e');
+        }
+      }
+      // 另一条通道是校园直连：移动数据下教务 443 必然不可达，
+      // 探一轮只会白等 6 秒超时，直接跳过。
+      var skipOther = false;
+      if (client.wfwMode) {
+        try {
+          skipOther = await NetworkInfo.isCellularOnly();
+        } catch (_) {
+          // 判断失败就照常探测
+        }
+        if (skipOther) {
+          AppLog.d('会话', '移动数据下无法直连教务，跳过另一条通道探测');
+        }
       }
       // 优先复用 WEBVPN 通道的既有会话（wfw 域的 Cookie 跨网络仍然有效）
       try {
-        if (await client.switchToOtherChannelIfAlive()) {
+        if (!skipOther && await client.switchToOtherChannelIfAlive()) {
           client.clearProxy();
           await tunnel.stop();
           await WebViewProxy.clear();
@@ -589,6 +629,22 @@ class SessionNotifier extends Notifier<SessionState> {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(kSessionExpiredAck);
     // 登录成功：拉一次课表取学籍信息（xsxx）
+    // 课表与「个人基本信息」互不依赖，并行发出：串行等于把两个往返叠加，
+    // 实测校外每个请求 0.8~0.9s，合并后可省掉近一个来回。
+    final client = ref.read(jwClientProvider);
+    Future<String> loadProfileHtml() async {
+      try {
+        final resp = await client.getHtml(
+          '/xsxxxggl/xsgrxxwh_cxXsgrxx.html',
+          query: {'gnmkdm': 'N100801', 'layout': 'default'},
+        );
+        return resp.data is String ? resp.data as String : '';
+      } catch (_) {
+        return '';
+      }
+    }
+
+    final profileFuture = loadProfileHtml();
     StudentInfo student;
     try {
       final timetable =
@@ -602,10 +658,7 @@ class SessionNotifier extends Notifier<SessionState> {
     // 课表接口(xsxx)不含学院/性别；从"个人基本信息"页补全（若有）
     if (student.jgmc.isEmpty) {
       try {
-        final resp = await ref.read(jwClientProvider).getHtml(
-            '/xsxxxggl/xsgrxxwh_cxXsgrxx.html',
-            query: {'gnmkdm': 'N100801', 'layout': 'default'});
-        final html = resp.data is String ? resp.data as String : '';
+        final html = await profileFuture;
         // 学院值在 id="col_jg_id" 的 <p class="form-control-static">xx学院</p>
         final m = RegExp(r'id="col_jg_id"[\s\S]*?<p[^>]*>\s*(?:<[^>]+>\s*)?([^<]+?)\s*</p>')
             .firstMatch(html);

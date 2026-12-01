@@ -11,6 +11,39 @@
 > 6. 遗留问题与下一步。
 > 新批次写在最上方（最新在前）。
 
+## 2026-12-01 · Batch139：电池优化授权修复 + WEBVPN「假过期」自愈 + 登录提速
+
+### 1. 电池优化授权窗口不弹出（真机 Redmi / HyperOS）
+- **根因（实测）**：`am start -a android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS -d package:cn.gdou.xiuhong` 只打印
+  `Warning: Activity not started, intent has been delivered to currently running top-most instance`，界面毫无反应——MIUI/HyperOS 把这条隐式 Intent 静默吞掉了。同时该机 `com.miui.powerkeeper.ui.HiddenAppsConfigActivity` 已不存在（`Error type 3`），原来的 MIUI 分支也走不通。
+- **修复**（`MainActivity.openBatteryOptPage()`）：改为显式组件
+  `com.android.settings/.fuelgauge.RequestIgnoreBatteryOptimizations` + `data=package:<包名>`，实测能正常弹出「要允许应用一直在后台运行吗？」；随后依次回退老版 MIUI `HiddenAppsConfigActivity`、隐式 ACTION、`ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS` 列表页。
+- 方法通道改为返回 `Boolean`：一个页面都没打开时，界面直接提示「设置 → 省电与电池 → 应用省电策略 → 无限制」，不再假装成功。
+- **验证**：真机点「允许」后再次拉起该 Activity 立即 `finish()`（回到 `MainActivity`），说明已进入白名单。
+
+### 2. WEBVPN 登录后「一段时间就提示登录过期，杀掉后台重进又好了」
+- **证据（18:29:57 设备日志）**：`两条通道的会话都已失效，保留主页面并提示续期` 之前**没有任何失败请求或探针日志**；20 秒后登录页预检显示
+  `HTTP 200 len=75749 @wfw.gdou.edu.cn/xtgl/index_initMenu.html` + `认证会话仍然有效，直接复用教务 Cookie`——同一份 Cookie 仍然有效，说明是**误判**。
+- **根因**：
+  1. `probeLoggedIn()` 用 `followRedirects:false` 靠 302 判定未登录，但全局 `onError` 里「302 即视为会话过期」的分支没有排除探针自己，于是**探针的一次 302 直接触发整条自愈流程**，并且这条路径不打任何日志；
+  2. 自愈链路只会「探其他通道 → 静默登录」，**从不重走网关跳转链**（冷启动是靠登录页预检才重新走通的）；校外静默登录必定撞上学校强制多因子 → 失败 → 弹过期。
+- **修复**：
+  - 探针请求（`extra[_kHop]`）的 302 不再触发 `onSessionExpired`，只由 `probeLoggedIn` 给结论，并补日志 `登录态探针：302 → <location>`；
+  - 新增 `JwClient.reenterWfw()`：官方通道下用门户页 `_wfwPrefix/` 手动逐跳跟随（保留每跳 Set-Cookie），不重输密码/短信即可换回教务子会话；自愈时先调它，成功即静默恢复；
+  - 移动数据下跳过「另一条通道（校园直连）」探测，省掉注定失败的 6s 超时；
+  - 会话探测因超时/连不上失败（`lastProbeNetworkError`）时不再立刻判过期，连续 3 次（约 15 分钟）才提示，避免网络抖动被当成掉登录。
+
+### 3. 登录响应速度
+- 登录页直连探测与「提交前校园网复核」在移动数据下直接跳过，不再各等 1.8s 超时；
+- `_completeLogin()` 里「课表取学籍」与「个人基本信息补学院/性别」改为**并行**（原来串行约 0.8s + 0.9s）；
+- 多因子提交遇到网关 5xx（实测偶发 502）自动重试 2 次（400ms/800ms 退避），不必让用户重新发短信验证码。
+
+### 验证
+- `flutter analyze` 无问题；`flutter test` 15/15 通过；debug arm64 构建并覆盖安装到真机 `d4b532b4`，启动日志 `后台握手成功，保持在线`、`登录态探针：已登录`，无异常。
+
+### 遗留
+- 云端故障日志（Worker KV `LOG:<日期>`）目前**没有读取接口**，也无法本机鉴权，需补一个管理员读接口或改用其他留存方式。
+
 ## 2026-12-01 · Batch138：文档页菜单按钮去圆框 + 真机（移动流量）debug 复测
 
 ### 范围与文件

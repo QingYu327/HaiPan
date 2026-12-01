@@ -107,7 +107,15 @@ Future<void> showPermissionPrompt(BuildContext context) async {
       confirmText: '去设置',
     );
     if (open) {
-      await LessonNotifier.requestBatteryOpt();
+      final opened = await LessonNotifier.requestBatteryOpt();
+      if (!opened && context.mounted) {
+        // 系统页面没打开时不能假装进行中，直接给出可照做的路径
+        showInkToast(
+          context,
+          '没能打开系统页面：请到「设置 → 省电与电池 → 应用省电策略」把「海畔」设为「无限制」',
+          error: true,
+        );
+      }
       await _awaitReturn();
       if (!context.mounted) return;
       result['battery'] = await _poll(

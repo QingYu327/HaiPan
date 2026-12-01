@@ -712,23 +712,9 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
                     "requestBatteryOpt" -> {
-                        // 电池优化白名单：未加入时后台提醒可能被国产 ROM 拦截
-                        try {
-                            startActivity(
-                                Intent(
-                                    android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                                    Uri.parse("package:$packageName")
-                                )
-                            )
-                        } catch (_: Exception) {
-                            try {
-                                startActivity(
-                                    Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                                )
-                            } catch (_: Exception) {
-                            }
-                        }
-                        result.success(true)
+                        // 电池优化白名单：未加入时后台提醒可能被国产 ROM 拦截。
+                        // 返回 false 表示一个页面都没打开，界面据此给出手动路径。
+                        result.success(openBatteryOptPage())
                     }
                     "openAutoStart" -> {
                         // MIUI 自启动管理页（其他 ROM 不存在时回退到应用详情）
@@ -879,6 +865,66 @@ class MainActivity : FlutterActivity() {
         requestCode: Int, permissions: Array<out String>, grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
+    /**
+     * 打开「电池优化白名单」设置页，返回是否真的调起了系统页面。
+     *
+     * MIUI / HyperOS 不支持标准的 ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS，
+     * 系统会把这条 Intent 静默丢弃：既不报错，也不弹任何界面，用户看到的就是
+     * 「点了没反应」。所以小米系优先直达自家的「应用省电策略」页。
+     */
+    private fun openBatteryOptPage(): Boolean {
+        val launch: (Intent) -> Boolean = { intent ->
+            try {
+                startActivity(intent)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+        val resolvable: (Intent) -> Boolean = { it.resolveActivity(packageManager) != null }
+
+        val brand = (android.os.Build.MANUFACTURER + " " + android.os.Build.BRAND).lowercase()
+        val miui = brand.contains("xiaomi") || brand.contains("redmi") || brand.contains("poco")
+
+        // 1) 显式指定系统设置里的「忽略电池优化」Activity。
+        // MIUI / HyperOS 会丢弃隐式的 ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS：
+        // 只打印一句「delivered to currently running top-most instance」，界面毫无反应，
+        // 用户看到的就是「点去设置什么都没弹」。显式组件在这类 ROM 上是可靠的。
+        val ignore = Intent().apply {
+            component = android.content.ComponentName(
+                "com.android.settings",
+                "com.android.settings.fuelgauge.RequestIgnoreBatteryOptimizations"
+            )
+            data = Uri.parse("package:$packageName")
+        }
+        if (resolvable(ignore) && launch(ignore)) return true
+
+        if (miui) {
+            // 2) 老版 MIUI 的「应用省电策略」：直接定位到本应用，用户选「无限制」
+            val powerKeeper = Intent().apply {
+                component = android.content.ComponentName(
+                    "com.miui.powerkeeper",
+                    "com.miui.powerkeeper.ui.HiddenAppsConfigActivity"
+                )
+                putExtra("package_name", packageName)
+                putExtra("package_label", getString(R.string.app_name))
+            }
+            if (resolvable(powerKeeper) && launch(powerKeeper)) return true
+        }
+
+        // 3) 标准授权弹窗（原生 Android / 部分 ROM 支持）
+        val request = Intent(
+            android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            Uri.parse("package:$packageName")
+        )
+        if (resolvable(request) && launch(request)) return true
+
+        // 4) 兜底：电池优化列表，由用户自己找到「海畔」
+        return launch(
+            Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        )
     }
 
     override fun onActivityResult(
