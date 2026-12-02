@@ -117,35 +117,61 @@ DateTime? _parseCalendarDate(String raw) {
   return DateTime(y, mo, d);
 }
 
+/// 首包异常时的一次性自愈：确认登录态，官方通道顺带走一遍门户跳转链。
+/// 冷启动 / 刚切通道时首次请求可能落到登录页或网关错误页（HTTP 200 + HTML），
+/// 这类响应会被误当成「该学期没有数据」，进而触发学期自动回退。
+Future<void> _rewarmJwSession(JwClient client) async {
+  try {
+    if (!await client.probeLoggedIn() && client.wfwMode) {
+      await client.reenterWfw();
+    }
+  } catch (_) {
+    // 自愈失败就交给重试请求自己报错
+  }
+}
+
 /// 成绩：POST /cjcx/cjcx_cxDgXscj.html?doType=query → jqGrid JSON
 class GradeApi {
   final JwClient client;
   GradeApi(this.client);
 
   Future<List<Grade>> fetch(Term term) async {
-    final resp = await client.postData(
-      '/cjcx/cjcx_cxDgXscj.html?doType=query',
-      {
-        'xnm': term.xnm,
-        'xqm': term.xqm,
-        'zd_fzdm': 'N305005-xs',
-        '_search': 'false',
-        'nd': DateTime.now().millisecondsSinceEpoch,
-        'queryModel.showCount': '300',
-        'queryModel.currentPage': '1',
-        'queryModel.sortName': '',
-        'queryModel.sortOrder': 'asc',
-        'time': '0',
-      },
-      referer: '/cjcx/cjcx_cxDgXscj.html?gnmkdm=N305005&layout=default',
-    );
-    final data = tryDecode(resp.data);
-    final items = data is Map ? (data['items'] as List? ?? []) : [];
+    Future<dynamic> query() async {
+      final resp = await client.postData(
+        '/cjcx/cjcx_cxDgXscj.html?doType=query',
+        {
+          'xnm': term.xnm,
+          'xqm': term.xqm,
+          'zd_fzdm': 'N305005-xs',
+          '_search': 'false',
+          'nd': DateTime.now().millisecondsSinceEpoch,
+          'queryModel.showCount': '300',
+          'queryModel.currentPage': '1',
+          'queryModel.sortName': '',
+          'queryModel.sortOrder': 'asc',
+          'time': '0',
+        },
+        referer: '/cjcx/cjcx_cxDgXscj.html?gnmkdm=N305005&layout=default',
+      );
+      return tryDecode(resp.data);
+    }
+
+    var data = await query();
+    if (data is! Map) {
+      // 冷启动 / 刚切通道时首包可能落到登录页或网关错误页（HTTP 200 + HTML）。
+      // 以前这种响应被当成「该学期没有成绩」，界面就会自动回退到上一学期；
+      // 先重探一次登录态（官方通道再入站一次）重试，仍异常则明确报错。
+      await _rewarmJwSession(client);
+      data = await query();
+    }
+    if (data is! Map) throw Exception('成绩数据格式异常');
+    final items = data['items'] as List? ?? [];
     return items
         .map((e) => Grade.fromJson(Map<String, dynamic>.from(e)))
         .where((g) => g.kcmc.isNotEmpty)
         .toList();
   }
+
 
   /// 成绩构成（平时/期末/总评分项）：POST /cjcx/cjcx_cxCjxqGjh.html 弹窗页
   /// 参数与 web 端 ckCjxqLink 一致（jxb_id/xnm/xqm/xh_id/kcmc），
@@ -343,28 +369,39 @@ class ExamApi {
   ExamApi(this.client);
 
   Future<List<Exam>> fetch(Term term) async {
-    final resp = await client.postData(
-      '/kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105',
-      {
-        'xnm': term.xnm,
-        'xqm': term.xqm,
-        'ksmcdmb_id': '',
-        'kch': '',
-        'kc': '',
-        'ksrq': '',
-        'kkbm_id': '',
-        '_search': 'false',
-        'nd': DateTime.now().millisecondsSinceEpoch,
-        'queryModel.showCount': '1000',
-        'queryModel.currentPage': '1',
-        'queryModel.sortName': ' ',
-        'queryModel.sortOrder': 'asc',
-        'time': '0',
-      },
-      referer: '/kwgl/kscx_cxXsksxxIndex.html?gnmkdm=N358105&layout=default',
-    );
-    final data = tryDecode(resp.data);
-    final items = data is Map ? (data['items'] as List? ?? []) : [];
+    Future<dynamic> query() async {
+      final resp = await client.postData(
+        '/kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105',
+        {
+          'xnm': term.xnm,
+          'xqm': term.xqm,
+          'ksmcdmb_id': '',
+          'kch': '',
+          'kc': '',
+          'ksrq': '',
+          'kkbm_id': '',
+          '_search': 'false',
+          'nd': DateTime.now().millisecondsSinceEpoch,
+          'queryModel.showCount': '1000',
+          'queryModel.currentPage': '1',
+          'queryModel.sortName': ' ',
+          'queryModel.sortOrder': 'asc',
+          'time': '0',
+        },
+        referer: '/kwgl/kscx_cxXsksxxIndex.html?gnmkdm=N358105&layout=default',
+      );
+      return tryDecode(resp.data);
+    }
+
+    var data = await query();
+    if (data is! Map) {
+      // 同成绩：登录页/网关错误页被当成「没有考试」会触发学期回退，
+      // 先自愈一次再重试，仍异常则抛出由界面显示重试。
+      await _rewarmJwSession(client);
+      data = await query();
+    }
+    if (data is! Map) throw Exception('考试数据格式异常');
+    final items = data['items'] as List? ?? [];
     return items
         .map((e) => Exam.fromJson(Map<String, dynamic>.from(e)))
         .where((e) => e.kcmc.isNotEmpty)

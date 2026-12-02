@@ -11,6 +11,40 @@
 > 6. 遗留问题与下一步。
 > 新批次写在最上方（最新在前）。
 
+## 2026-12-02 · Batch153：新学期考试「空白 + 回退上学期」根因修复；云端错误日志盘点
+
+### 1. 根因（不是网络慢，是异常响应被当成了「没有数据」）
+`ExamApi.fetch` 原来是：
+```dart
+final data = tryDecode(resp.data);
+final items = data is Map ? (data['items'] as List? ?? []) : [];   // 非 JSON → 空列表
+```
+冷启动 / 刚切通道时，首个请求可能落到登录页或网关错误页（**HTTP 200 + HTML**），
+`tryDecode` 解析失败后返回空列表 → 页面判定「该学期暂无考试」→ `autoFallbackTerm` 自动回退上一学期；
+而且空列表会被写进本地缓存（10 分钟内视为新鲜），所以只能靠手动刷新才恢复。
+成绩接口 `GradeApi.fetch` 是同一份写法，同样会误回退。
+
+### 2. 改动
+- `api/jw_apis.dart`：考试/成绩的解析改为「非 Map 即异常」，
+  并新增 `_rewarmJwSession()`——首包异常时先确认登录态（官方通道顺带 `reenterWfw`）再重试一次，
+  仍异常才抛错，由界面显示「重试」而不是静默回退学期。
+- `providers/data_providers.dart`：考试/成绩的**空结果不落盘**，
+  避免一次异常响应把「没有数据」粘住 10 分钟。
+
+### 3. 云端错误日志盘点（截至 12-02 16:50，Worker `/logs`）
+| 现象 | 判定 |
+|---|---|
+| `隧道建连失败 … frp-ski.com:38169 … HTTP 403` / `Proxy failed to establish tunnel (502)` | 东莞节点 frp 服务异常（403 拒绝 WebSocket 升级），客户端已切 cloudflare；建议把该节点从云端入口列表下掉 |
+| `POST /kwgl/kscx_… → 901（官方通道）` | 网关「教务接口暂时不可用」，网关侧瞬时状态，已有重试 |
+| `Connection refused … jw.gdou.edu.cn:4xxxx` | 本地代理端口已停但仍有请求走代理（切通道瞬间），属过渡态噪声 |
+| `两条通道的会话都已失效，保留主页面并提示续期` | 正常业务提示（登录过期），非 bug |
+| `账号密码通过，需要多因子验证` | 学校策略，正常提示 |
+
+### 4. 验证
+- `flutter analyze` 无问题、`flutter test` 15/15。
+- 正式包重新构建并覆盖安装：`versionCode=4202 / versionName=1.0.4`，`lastUpdateTime 16:51:31`。
+- 端到端未复现（需要再次撞上「首包 HTML」），但该分支现在会自愈一次或明确报错，不会再静默回退学期。
+
 ## 2026-12-02 · Batch152：4×2 小组件倒计时改为独立一行（不再挤压课程文字）
 
 ### 1. 问题

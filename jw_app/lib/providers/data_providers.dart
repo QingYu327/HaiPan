@@ -210,7 +210,13 @@ class GradesNotifier extends AsyncNotifier<(List<Grade>, GradeSummary)> {
       );
       rethrow;
     }
-    await LocalCache.write(key, jsonEncode([for (final g in list) g.toJson()]));
+    // 空结果不落盘，避免一次异常响应把「该学期没有成绩」缓存 10 分钟
+    if (list.isNotEmpty) {
+      await LocalCache.write(
+        key,
+        jsonEncode([for (final g in list) g.toJson()]),
+      );
+    }
     AppLog.feature(
       '成绩加载',
       ok: true,
@@ -299,7 +305,14 @@ class ExamsNotifier extends AsyncNotifier<List<Exam>> {
       rethrow;
     }
     list.sort((a, b) => a.kssj.compareTo(b.kssj));
-    await LocalCache.write(key, jsonEncode([for (final e in list) e.toJson()]));
+    // 空结果不落盘：万一是「首包落到登录页」被解析成空，缓存会让它粘 10 分钟，
+    // 页面上就一直「该学期暂无考试」并回退学期。空结果只影响本次，下次重新拉。
+    if (list.isNotEmpty) {
+      await LocalCache.write(
+        key,
+        jsonEncode([for (final e in list) e.toJson()]),
+      );
+    }
     AppLog.feature(
       '考试加载',
       ok: true,
