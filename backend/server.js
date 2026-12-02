@@ -186,7 +186,15 @@ function attachReqLog(req, res) {
   };
 }
 
-let state = { users: [], cfg: {}, devices: {}, notes: {}, settings: {} };
+let state = {
+  users: [],
+  cfg: {},
+  devices: {},
+  notes: {},
+  settings: {},
+  // 学号 → 首次上报时间（ms）：用户列表按它排序，才能看出先来后到
+  joined: {},
+};
 let writeChain = Promise.resolve();
 
 // 会话与挑战码只驻留内存：服务重启后客户端会自动重新认证
@@ -208,9 +216,57 @@ function load() {
         parsed.settings && typeof parsed.settings === 'object'
           ? parsed.settings
           : {};
+      state.joined =
+        parsed.joined && typeof parsed.joined === 'object' ? parsed.joined : {};
     }
   } catch (_) {
     // 首次启动或无数据文件：使用空状态
+  }
+  backfillJoinedFromLogs();
+}
+
+/**
+ * 老数据没有加入时间：从按天日志里的 `stat report xh=` 记录里捞最早一条。
+ * 只补 missing 的学号，跑一次就落盘；日志超过保留天数的用户仍无时间，
+ * 列表按 users 数组的原始顺序（即首次上报顺序）排在前面。
+ */
+function backfillJoinedFromLogs() {
+  const missing = users().filter((x) => !state.joined[x]);
+  if (!missing.length) return;
+  let filled = 0;
+  const re =
+    /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2}\.\d{3})([+-]\d{2}):00\s+\w+\s+stat report xh=(\d{6,20})/;
+  try {
+    const files = fs
+      .readdirSync(LOG_DIR)
+      .filter((f) => /^haipan-\d{4}-\d{2}-\d{2}\.log$/.test(f))
+      .sort();
+    for (const f of files) {
+      const full = path.join(LOG_DIR, f);
+      let text = '';
+      try {
+        if (fs.statSync(full).size > 32 * 1024 * 1024) continue;
+        text = fs.readFileSync(full, 'utf8');
+      } catch (_) {
+        continue;
+      }
+      for (const line of text.split('\n')) {
+        const m = re.exec(line);
+        if (!m) continue;
+        const xh = m[4];
+        if (state.joined[xh]) continue;
+        const ts = Date.parse(`${m[1]}T${m[2]}${m[3]}:00`);
+        if (Number.isNaN(ts)) continue;
+        state.joined[xh] = ts;
+        filled++;
+      }
+    }
+  } catch (_) {
+    // 日志不存在/不可读时忽略，不影响启动
+  }
+  if (filled) {
+    logLine('INFO', `backfill joined ${filled}`);
+    save();
   }
 }
 
@@ -847,15 +903,24 @@ async function handle(req, res) {
     }
     if (/^\d{6,20}$/.test(xh)) {
       state.users = [...new Set([...users(), xh])];
+      // 只记第一次上报的时间；老数据没有时间戳，排序时按原数组顺序靠前
+      if (!state.joined[xh]) state.joined[xh] = Date.now();
       await save();
       logLine('INFO', `stat report xh=${xh}`);
     }
     return send(res, 200, { ok: true });
   }
   if (!isAdmin) return send(res, 403, { error: 'unauthorized' });
-  const ids = users().sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  // 按加入时间升序：老账号没有时间戳，用它在 users 数组里的原始下标代替
+  // （数组本身就是按首次上报顺序追加的），这样历史顺序不会被打乱。
+  const order = new Map(users().map((x, i) => [x, i]));
+  const at = (x) => {
+    const t = state.joined[x];
+    return typeof t === 'number' && t > 0 ? t : order.get(x) ?? Number.MAX_SAFE_INTEGER;
+  };
+  const ids = users().slice().sort((a, b) => at(a) - at(b) || (a < b ? -1 : 1));
   // 仅管理员会话可读；返回完整学号便于识别与备注
-  return send(res, 200, { count: ids.length, ids });
+  return send(res, 200, { count: ids.length, ids, joined: state.joined });
 }
 
 // ---- 公网裸端口防护（仅国内直连的 TLS 端口启用）----

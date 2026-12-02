@@ -189,6 +189,12 @@ class _UsagePageState extends ConsumerState<UsagePage> {
                     xh: e.value,
                     isOwner: e.value == UsageTracker.ownerXh,
                     note: _notes[e.value] ?? '',
+                    joinedAt: () {
+                      final ms = d.joined[e.value];
+                      return ms == null || ms <= 0
+                          ? null
+                          : DateTime.fromMillisecondsSinceEpoch(ms);
+                    }(),
                     onEdit: () => _editNote(e.value),
                   ),
             ],
@@ -596,6 +602,9 @@ class _UserTile extends StatelessWidget {
   final String xh;
   final bool isOwner;
   final String note;
+
+  /// 首次上报（加入）时间；老数据没有时间戳时为 null
+  final DateTime? joinedAt;
   final VoidCallback onEdit;
   const _UserTile({
     required this.index,
@@ -603,6 +612,7 @@ class _UserTile extends StatelessWidget {
     required this.isOwner,
     required this.note,
     required this.onEdit,
+    this.joinedAt,
   });
 
   @override
@@ -658,7 +668,14 @@ class _UserTile extends StatelessWidget {
               ),
             ),
           ),
-          const InkTag(text: '学号'),
+          if (joinedAt != null)
+            InkTag(
+              text:
+                  '${joinedAt!.month.toString().padLeft(2, '0')}-'
+                  '${joinedAt!.day.toString().padLeft(2, '0')} 加入',
+            )
+          else
+            const InkTag(text: '学号'),
         ],
       ),
     );

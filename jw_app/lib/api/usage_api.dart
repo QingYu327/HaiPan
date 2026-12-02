@@ -371,9 +371,15 @@ class UsageTracker {
     };
   }
 
-  /// 读取统计：count 为用户数，ids 为用户学号列表
-  static Future<({int count, bool placeholder, List<String> ids})>
-      fetchCount() async {
+  /// 读取统计：count 为用户数，ids 为按加入时间升序的用户学号列表，
+  /// joined 为「学号 → 首次上报时间戳」，老数据可能缺失。
+  static Future<
+      ({
+        int count,
+        bool placeholder,
+        List<String> ids,
+        Map<String, int> joined,
+      })> fetchCount() async {
     if (_backendUrl.isNotEmpty) {
       try {
         final r = await _authed('GET', _backendUrl, xh: ownerXh);
@@ -383,15 +389,33 @@ class UsageTracker {
             for (final x in d['ids'] as List)
               if (x != null && x.toString().isNotEmpty) x.toString()
           ];
+          final joined = <String, int>{};
+          final raw = d['joined'];
+          if (raw is Map) {
+            raw.forEach((k, v) {
+              final ms = v is num ? v.toInt() : int.tryParse('$v');
+              if (ms != null && ms > 0) joined['$k'] = ms;
+            });
+          }
           AppLog.d('统计', '读取成功 count=${ids.length}');
-          return (count: ids.length, placeholder: false, ids: ids);
+          return (
+            count: ids.length,
+            placeholder: false,
+            ids: ids,
+            joined: joined,
+          );
         }
         AppLog.w('统计', '读取返回异常结构 $d');
       } catch (e) {
         AppLog.e('统计', '读取失败：$e');
       }
     }
-    return (count: 0, placeholder: true, ids: const <String>[]);
+    return (
+      count: 0,
+      placeholder: true,
+      ids: const <String>[],
+      joined: const <String, int>{},
+    );
   }
 
   /// 只按学号校验 APP 准入：会话令牌已绑定学号，请求体不携带任何登录态。
@@ -770,7 +794,12 @@ class DeviceAuth {
 }
 
 /// 读取使用人数与用户列表（placeholder=true 表示云端不可达，回退本地）
-final usageCountProvider =
-    FutureProvider<({int count, bool placeholder, List<String> ids})>((ref) {
+final usageCountProvider = FutureProvider<
+    ({
+      int count,
+      bool placeholder,
+      List<String> ids,
+      Map<String, int> joined,
+    })>((ref) {
   return UsageTracker.fetchCount();
 });
