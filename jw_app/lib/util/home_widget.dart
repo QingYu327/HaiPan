@@ -96,7 +96,7 @@ class HomeWidgetSync {
       }
 
       List<Map<String, Object>> upcoming;
-      if (exams != null) {
+      if (exams != null && exams.isNotEmpty) {
         upcoming = <Map<String, Object>>[
           for (final e in exams)
             if (e.startAt != null)
@@ -107,6 +107,8 @@ class HomeWidgetSync {
               }
         ]..sort((a, b) => (a['at'] as int).compareTo(b['at'] as int));
       } else {
+        // 空列表也沿用上次：过一次接口异常就把考试区清空太伤；
+        // 真正过期的考试会由原生端按时间过滤掉，不会一直挂着。
         upcoming = fallbackExams;
       }
 

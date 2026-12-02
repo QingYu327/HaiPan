@@ -28,12 +28,19 @@ void resetAutoFallback(String scope) => _autoFallbackSteps[scope] = 0;
 
 /// 学期无数据时自动回退到上一学期（成绩/考试用）。
 /// 仅当用户尚未手动选择过学期时才回退；用户手动选回最新学期后可停留查看。
-void autoFallbackTerm(WidgetRef ref, String scope) {
-  if (ref.read(manualTermSelectionProvider(scope))) return; // 已手动选择
+///
+/// 返回是否真的发生了回退；[onFallback] 用于让调用方给用户一个明确提示，
+/// 避免「数据空白 + 悄悄换学期」看起来像丢数据。
+bool autoFallbackTerm(
+  WidgetRef ref,
+  String scope, {
+  void Function(Term from, Term to)? onFallback,
+}) {
+  if (ref.read(manualTermSelectionProvider(scope))) return false; // 已手动选择
   final steps = _autoFallbackSteps[scope] ?? 0;
   if (steps >= _maxAutoFallbackSteps) {
     AppLog.d('学期回退', '$scope 已连续回退 $steps 次仍无数据，停止自动回退');
-    return;
+    return false;
   }
   final current = ref.read(termProvider(scope));
   final enrollment = ref.read(enrollmentYearProvider);
@@ -41,13 +48,18 @@ void autoFallbackTerm(WidgetRef ref, String scope) {
   final idx = terms.indexWhere(
     (t) => t.xnm == current.xnm && t.xqm == current.xqm,
   );
-  if (idx < 0 || idx >= terms.length - 1) return; // 已是最早学期，不回退
+  if (idx < 0 || idx >= terms.length - 1) return false; // 已是最早学期，不回退
   final earlier = terms[idx + 1];
   _autoFallbackSteps[scope] = steps + 1;
-  AppLog.d('学期回退', '$scope ${current.shortLabel} 无数据 → ${earlier.shortLabel}');
+  AppLog.w(
+    '学期回退',
+    '$scope ${current.shortLabel} 无数据 → ${earlier.shortLabel}',
+  );
+  onFallback?.call(current, earlier);
   WidgetsBinding.instance.addPostFrameCallback((_) {
     ref.read(termProvider(scope).notifier).state = earlier;
   });
+  return true;
 }
 
 /// 错误视图（带重试）

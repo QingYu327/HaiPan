@@ -8,6 +8,7 @@ import '../../providers/session_provider.dart';
 import '../../theme/ink_tokens.dart';
 import '../widgets/app_icons.dart';
 import '../widgets/common.dart';
+import '../widgets/ink_notice.dart';
 import '../widgets/ink_page.dart';
 
 class GradePage extends ConsumerWidget {
@@ -35,7 +36,20 @@ class GradePage extends ConsumerWidget {
         data: (data) {
           final (list, summary) = data;
           if (list.isEmpty) {
-            autoFallbackTerm(ref, 'grade');
+            autoFallbackTerm(
+              ref,
+              'grade',
+              // 与考试页一致：自动换学期时给一条提示，避免被当成数据丢失
+              onFallback: (from, to) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!context.mounted) return;
+                  showInkToast(
+                    context,
+                    '${from.shortLabel} 暂无成绩数据，已自动切到 ${to.shortLabel}',
+                  );
+                });
+              },
+            );
             return InkRefresh(
               fill: true,
               onRefresh: refresh,

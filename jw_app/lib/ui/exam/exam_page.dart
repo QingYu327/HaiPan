@@ -11,6 +11,7 @@ import '../../util/notify_target.dart';
 import '../../util/term_utils.dart';
 import '../widgets/app_icons.dart';
 import '../widgets/common.dart';
+import '../widgets/ink_notice.dart';
 import '../widgets/ink_page.dart';
 
 class ExamPage extends ConsumerStatefulWidget {
@@ -51,7 +52,20 @@ class _ExamPageState extends ConsumerState<ExamPage> {
           }
           _maybeOpenNotify(list, notify);
           if (list.isEmpty) {
-            autoFallbackTerm(ref, 'exam');
+            autoFallbackTerm(
+              ref,
+              'exam',
+              // 自动换学期必须让用户看见，否则「数据空白 + 学期变了」很像丢数据
+              onFallback: (from, to) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!mounted) return;
+                  showInkToast(
+                    context,
+                    '${from.shortLabel} 暂无考试数据，已自动切到 ${to.shortLabel}',
+                  );
+                });
+              },
+            );
             return InkRefresh(
               fill: true,
               onRefresh: refresh,
