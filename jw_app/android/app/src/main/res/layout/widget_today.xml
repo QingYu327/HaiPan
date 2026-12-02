@@ -88,6 +88,42 @@
                 android:layout_weight="1"
                 android:orientation="vertical">
 
+                <!-- 正在上课：状态 + 下课倒计时，单独一行（与 2×2 组件一致）。
+                     放在课程行右侧时，倒计时从 59:59 涨到 1:00:00 会把教室地点挤成省略号。 -->
+                <LinearLayout
+                    android:id="@+id/wide_head"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingBottom="2dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/wide_state"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="sans-serif-medium"
+                        android:includeFontPadding="false"
+                        android:letterSpacing="0.08"
+                        android:text="正在上课"
+                        android:textColor="@color/widget_accent"
+                        android:textSize="9.5sp" />
+
+                    <Chronometer
+                        android:id="@+id/chrono_countdown"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:fontFamily="sans-serif-medium"
+                        android:format="距下课 %s"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:textColor="@color/widget_accent"
+                        android:textSize="9.5sp"
+                        android:visibility="gone" />
+                </LinearLayout>
+
                 <LinearLayout
                     android:id="@+id/row1"
                     android:layout_width="match_parent"
@@ -135,20 +171,6 @@
                             android:textColor="@color/widget_muted"
                             android:textSize="11sp" />
                     </LinearLayout>
-
-                    <!-- 正在上课时显示在这一行右侧，避免与日期栏争空间 -->
-                    <Chronometer
-                        android:id="@+id/chrono_countdown"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:fontFamily="sans-serif-medium"
-                        android:format="距下课 %s"
-                        android:includeFontPadding="false"
-                        android:maxLines="1"
-                        android:textColor="@color/widget_accent"
-                        android:textSize="9.5sp"
-                        android:visibility="gone" />
                 </LinearLayout>
 
                 <LinearLayout

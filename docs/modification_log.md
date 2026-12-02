@@ -11,6 +11,28 @@
 > 6. 遗留问题与下一步。
 > 新批次写在最上方（最新在前）。
 
+## 2026-12-02 · Batch152：4×2 小组件倒计时改为独立一行（不再挤压课程文字）
+
+### 1. 问题
+宽版（4×2）把 `Chronometer` 放在课程行右侧（`row1` 内，`wrap_content`）。
+倒计时从「距下课 59:59」变成「距下课 1:00:00」时宽度增加，
+被 `layout_weight=1` 的课程文字块就被压窄，教室地点一行被省略号截断。
+
+### 2. 改动（对齐 2×2 的做法）
+- `res/layout/widget_today.xml`：把 `chrono_countdown` 从 `row1` 移到课程列表顶部的
+  新行 `wide_head`（`wide_state` =「正在上课」+ 倒计时，水平并排），默认 `gone`；
+  没有正在上的课时整行隐藏，不占高度。
+- `ScheduleWidgetBase.build`：按 `ongoingIndex` 控制 `wide_head` 可见性，
+  并把状态与倒计时字号统一成 `m.examLabel`；行数计算减去 `headH`，
+  避免加了这一行后把「其他 N 节」提示挤掉。
+- `petArea/applyPet` 增加 `headH` 参数：宠物右侧落点跟着下移，
+  否则会压住最后一行课程。
+
+### 3. 验证
+- `flutter build apk --release --target-platform android-arm64 --build-number=4202` 通过（34.4MB），
+  Kotlin/资源编译无错。
+- 真机未装：ADB 处于掉线状态（`adb devices` 为空），等设备连上再覆盖安装验证视觉效果。
+
 ## 2026-12-02 · Batch151：用户列表改为按加入时间排序
 
 ### 1. 原来是什么排序

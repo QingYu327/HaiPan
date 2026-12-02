@@ -141,13 +141,22 @@ abstract class ScheduleWidgetBase : AppWidgetProvider() {
         }
         val exams = payload?.let { upcomingExams(it) } ?: emptyList()
 
-        // 正在上的课：用 Chronometer 做实时下课倒计时（无需每分钟刷新）
+        // 正在上的课：用 Chronometer 做实时下课倒计时（无需每分钟刷新）。
+        // 倒计时单独占一行（与 2×2 组件一致），不再挤在课程行右侧——
+        // 否则倒计时从「距下课 59:59」涨到「1:00:00」时会把左侧教室地点挤成省略号。
         val ongoingIndex = courses.indexOfFirst { c ->
             val s = minutesOf(times[c.optInt("s")]?.first) ?: return@indexOfFirst false
             val e = minutesOf(times[c.optInt("e")]?.second) ?: return@indexOfFirst false
             nowMin >= s && nowMin < e
         }
-        bindCountdown(views, cal, times, courses.getOrNull(ongoingIndex), nowMin)
+        val ongoing = courses.getOrNull(ongoingIndex)
+        val hasHead = ongoing != null
+        views.setViewVisibility(R.id.wide_head, if (hasHead) View.VISIBLE else View.GONE)
+        if (hasHead) {
+            views.setTextViewTextSize(R.id.wide_state, SP, m.examLabel)
+            views.setTextViewTextSize(R.id.chrono_countdown, SP, m.examLabel)
+        }
+        bindCountdown(views, cal, times, ongoing, nowMin)
 
 
         // 考试区块：有考试时显示分隔线 + 两行考试信息；没有考试就把空间留给课程
@@ -163,7 +172,8 @@ abstract class ScheduleWidgetBase : AppWidgetProvider() {
 
         // 右侧课程列表：一行一门，行高随字号变化，避免不同分辨率下挤在一起
         val examH = if (hasExam) m.exam * 1.36f + m.examSub * 1.36f + 14f else 0f
-        var avail = heightDp - m.padV * 2 - examH
+        val headH = if (hasHead) m.examLabel * 1.9f + 2f else 0f
+        var avail = heightDp - m.padV * 2 - examH - headH
         val rowH = rowHeight(m)
         val footerH = m.footer * 1.9f
         // 4×2 只放 3 门课：再多会压到考试区或被字号撑破
@@ -174,7 +184,7 @@ abstract class ScheduleWidgetBase : AppWidgetProvider() {
         }
         val visible = courses.size.coerceAtMost(rows)
         // 宠物位置依赖实际可见行数与考试区高度，放在排版参数确定后再计算
-        applyPet(views, context, widthDp, heightDp, visible, hasExam, m, rowH, examH)
+        applyPet(views, context, widthDp, heightDp, visible, hasExam, m, rowH, examH, headH)
         val dark = skin(context).first
         val accent = context.getColor(
             if (dark) R.color.widget_liq_accent_dark else R.color.widget_liq_accent_light
@@ -457,7 +467,8 @@ abstract class ScheduleWidgetBase : AppWidgetProvider() {
         hasExam: Boolean,
         m: M,
         rowH: Float,
-        examH: Float
+        examH: Float,
+        headH: Float = 0f
     ) {
         val sp = context.getSharedPreferences(
             "FlutterSharedPreferences", Context.MODE_PRIVATE
@@ -475,7 +486,7 @@ abstract class ScheduleWidgetBase : AppWidgetProvider() {
 
         val motion = (sp.all["flutter.settings_pet_motion"] as? Boolean) ?: false
         val density = context.resources.displayMetrics.density
-        val area = petArea(widthDp, heightDp, visibleRows, hasExam, m, rowH, examH)
+        val area = petArea(widthDp, heightDp, visibleRows, hasExam, m, rowH, examH, headH)
         val pose: PetPose
         if (motion) {
             // 动作按固定顺序轮播；位置按 6 分钟一档变化，一小时内只重建 10 次
@@ -518,7 +529,8 @@ abstract class ScheduleWidgetBase : AppWidgetProvider() {
         hasExam: Boolean,
         m: M,
         rowH: Float,
-        examH: Float
+        examH: Float,
+        headH: Float = 0f
     ): PetArea {
         val size = PET_SIZE_DP
         val full = Zone(4, (widthDp - size - 4).coerceAtLeast(4), 4, (heightDp - size - 4).coerceAtLeast(4))
@@ -535,7 +547,7 @@ abstract class ScheduleWidgetBase : AppWidgetProvider() {
         )
         // 课程列表右侧：跳过日期栏与可见课程行 + 提示行
         val rightMinX = (m.padH + 92).coerceAtMost(widthDp - size - 4).coerceAtLeast(4)
-        val rightTop = (m.padV + visibleRows * rowH + 20f).toInt()
+        val rightTop = (m.padV + headH + visibleRows * rowH + 20f).toInt()
             .coerceAtMost(bodyBottom)
         val right = Zone(
             rightMinX,
