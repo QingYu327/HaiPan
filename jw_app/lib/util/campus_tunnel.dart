@@ -511,9 +511,14 @@ class CampusTunnel {
             }
             return ws;
           } catch (err) {
+            // 403 是服务端按 allow_app 白名单拒的（tunnel deny app），
+            // 跟入口无关：继续试其它节点只会每个白等 8 秒。
+            if (_isWhitelistDenied(err)) throw const _TunnelDenied();
             last = err;
           }
         }
+      } on _TunnelDenied {
+        rethrow;
       } catch (e) {
         last = e;
       }
@@ -543,6 +548,7 @@ class CampusTunnel {
       } catch (err) {
         // 白名单/换绑属于业务拒绝，换入口也一样，直接上抛
         if (err is AccessDeniedException) rethrow;
+        if (_isWhitelistDenied(err)) throw const _TunnelDenied();
         last = err;
       }
     }
@@ -796,3 +802,17 @@ class _MuxTunnel {
     } catch (_) {}
   }
 }
+
+/// 服务端按 `allow_app` 白名单拒绝了这条隧道（tunnel deny app → HTTP 403）。
+///
+/// 与入口无关：继续试其它节点只会让每个入口白等 8 秒超时，
+/// 所以这里直接中断轮询，把「未开通公网通道」这个真实原因抛给上层。
+class _TunnelDenied implements Exception {
+  const _TunnelDenied();
+
+  @override
+  String toString() => '该学号未开通公网通道（403），请在校园网或 WEBVPN 下使用';
+}
+
+/// dart:io 的 WebSocketException 只给一句文本，只能靠状态码文本判定
+bool _isWhitelistDenied(Object err) => '$err'.contains('HTTP status code: 403');
