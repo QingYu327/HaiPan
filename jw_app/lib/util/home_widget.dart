@@ -30,48 +30,86 @@ class HomeWidgetSync {
     }
   }
 
-  static Future<void> update(Timetable timetable, List<Exam> exams) async {
+  static Future<void> update({
+    Timetable? timetable,
+    List<Exam>? exams,
+  }) async {
     if (!Platform.isAndroid) return;
+    if (timetable == null && exams == null) return;
     try {
       final now = DateTime.now();
       final week = TermUtils.estimatedCurrentWeek(TermUtils.currentTerm()) ?? 0;
       final monday = DateTime(now.year, now.month, now.day)
           .subtract(Duration(days: now.weekday - 1));
-      // 课程色条：与课表页一致，按课程首次出现的顺序分配色板，同一门课同色
-      final colorIndex = <String, int>{};
-      for (final c in timetable.courses) {
-        if (!c.isScheduled) continue;
-        colorIndex.putIfAbsent(
-          c.kcmc,
-          () => colorIndex.length % InkCourseTints.light.length,
-        );
+      final p = await SharedPreferences.getInstance();
+      // 上一次的快照：某一边数据还没到时沿用它，不要把已有内容写成空。
+      // 冷启动时考试比课表慢，若先把 exams 写成空数组，小组件会一直显示
+      // 「没有考试」，直到用户手动打开考试页触发一次刷新。
+      Map<String, dynamic>? previous;
+      final raw = p.getString(_key);
+      if (raw != null) {
+        try {
+          previous = jsonDecode(raw) as Map<String, dynamic>;
+        } catch (_) {
+          previous = null;
+        }
       }
-      final courses = <Map<String, Object>>[
-        for (final c in timetable.courses)
-          if (c.isScheduled)
-            {
-              'w': c.weekday,
-              's': c.startSection,
-              'e': c.endSection,
-              'n': c.kcmc,
-              'r': c.room,
-              'ws': c.weeks.toList()..sort(),
-              // 浅色 / 深色玻璃各自取强调色，供 2×2 组件的课程色条使用
-              'cl': InkCourseTints
-                  .light[colorIndex[c.kcmc] ?? 0].$2.toARGB32(),
-              'cd': InkCourseTints
-                  .dark[colorIndex[c.kcmc] ?? 0].$2.toARGB32(),
-            }
+      final fallbackCourses = <Map<String, Object>>[
+        for (final e in (previous?['courses'] as List? ?? const []))
+          Map<String, Object>.from(e as Map),
       ];
-      final upcoming = <Map<String, Object>>[
-        for (final e in exams)
-          if (e.startAt != null)
-            {
-              'n': e.kcmc,
-              'at': e.startAt!.millisecondsSinceEpoch,
-              'p': e.cdmc,
-            }
-      ]..sort((a, b) => (a['at'] as int).compareTo(b['at'] as int));
+      final fallbackExams = <Map<String, Object>>[
+        for (final e in (previous?['exams'] as List? ?? const []))
+          Map<String, Object>.from(e as Map),
+      ];
+
+      List<Map<String, Object>> courses;
+      if (timetable != null) {
+        // 课程色条：与课表页一致，按课程首次出现的顺序分配色板，同一门课同色
+        final colorIndex = <String, int>{};
+        for (final c in timetable.courses) {
+          if (!c.isScheduled) continue;
+          colorIndex.putIfAbsent(
+            c.kcmc,
+            () => colorIndex.length % InkCourseTints.light.length,
+          );
+        }
+        courses = <Map<String, Object>>[
+          for (final c in timetable.courses)
+            if (c.isScheduled)
+              {
+                'w': c.weekday,
+                's': c.startSection,
+                'e': c.endSection,
+                'n': c.kcmc,
+                'r': c.room,
+                'ws': c.weeks.toList()..sort(),
+                // 浅色 / 深色玻璃各自取强调色，供 2×2 组件的课程色条使用
+                'cl': InkCourseTints
+                    .light[colorIndex[c.kcmc] ?? 0].$2.toARGB32(),
+                'cd': InkCourseTints
+                    .dark[colorIndex[c.kcmc] ?? 0].$2.toARGB32(),
+              }
+        ];
+      } else {
+        courses = fallbackCourses;
+      }
+
+      List<Map<String, Object>> upcoming;
+      if (exams != null) {
+        upcoming = <Map<String, Object>>[
+          for (final e in exams)
+            if (e.startAt != null)
+              {
+                'n': e.kcmc,
+                'at': e.startAt!.millisecondsSinceEpoch,
+                'p': e.cdmc,
+              }
+        ]..sort((a, b) => (a['at'] as int).compareTo(b['at'] as int));
+      } else {
+        upcoming = fallbackExams;
+      }
+
       final payload = jsonEncode({
         'at': now.millisecondsSinceEpoch,
         'week': week,
@@ -79,7 +117,6 @@ class HomeWidgetSync {
         'courses': courses,
         'exams': upcoming,
       });
-      final p = await SharedPreferences.getInstance();
       await p.setString(_key, payload);
       await _ch.invokeMethod('refresh');
       AppLog.d('小组件', '已同步 ${courses.length} 门课 / ${upcoming.length} 场考试');

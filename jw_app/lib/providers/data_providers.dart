@@ -674,11 +674,29 @@ final partnerSnapshotProvider = StreamProvider<CouplePartner>((ref) async* {
   }
 });
 
-/// 桌面小组件数据同步：课表与考试都就绪后写入快照并通知原生刷新。
+/// 桌面小组件数据同步：课表与考试任一就绪即写入快照（缺的一边沿用上次快照）。
 /// 由首页常驻监听，登录后即使不打开课表/考试页也能更新小组件。
+///
+/// 考试接口冷启动偶发失败时，这里补拉两次：否则小组件会一直停在
+/// 「没有考试」的旧快照上，直到用户手动打开考试页。
+int _widgetExamRetryLeft = 2;
+
 final homeWidgetSyncProvider = Provider<void>((ref) {
   final timetable = ref.watch(timetableProvider).valueOrNull;
-  final exams = ref.watch(examsProvider).valueOrNull;
-  if (timetable == null || exams == null) return;
-  unawaited(HomeWidgetSync.update(timetable, exams));
+  final examsState = ref.watch(examsProvider);
+  final exams = examsState.valueOrNull;
+  if (exams != null) {
+    _widgetExamRetryLeft = 2;
+  } else if (examsState.hasError && _widgetExamRetryLeft > 0) {
+    _widgetExamRetryLeft--;
+    Future<void>.delayed(const Duration(seconds: 3), () async {
+      try {
+        await ref.read(examsProvider.notifier).refresh();
+      } catch (_) {
+        // 仍失败就保持旧快照，下次进入首页再试
+      }
+    });
+  }
+  if (timetable == null && exams == null) return;
+  unawaited(HomeWidgetSync.update(timetable: timetable, exams: exams));
 });
