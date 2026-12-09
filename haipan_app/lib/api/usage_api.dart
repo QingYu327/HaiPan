@@ -380,6 +380,11 @@ class UsageTracker {
     Map<String, dynamic>? query,
     Object? data,
   }) async {
+    // 管理凭证与 owner 只在「登录上报 / 连点」时加载，冷启动直接进管理面板
+    // 会拿不到 x-admin-token（release 没有编译期学号，ownerXh 也为空）。
+    // 这里统一前置恢复，保证任何鉴权请求都带上已有的 a1 凭证。
+    await _loadAdminToken();
+    final id = xh.trim().isEmpty ? ownerXh : xh.trim();
     final absolute =
         path.startsWith('http://') || path.startsWith('https://');
     late final List<String> bases;
@@ -397,8 +402,15 @@ class UsageTracker {
     for (final base in bases) {
       for (var attempt = 0; attempt < 2; attempt++) {
         try {
-          await _ensureSession(xh);
-          return await _clientFor(base).request<dynamic>(
+          await _ensureSession(id);
+          // 只把 a1 发给申领它的账号：同设备切换账号后，
+          // 旧管理凭证不能再跟着新账号的会话发出去。
+          final isOwner = _verifiedOwner.isNotEmpty && _verifiedOwner == id;
+          final hasA = isOwner && hasAdminToken;
+          // 面板凭证按设备绑定：某些入口没有同步到设备记录时，服务端用
+          // a1 + 设备号独立校验管理身份，不再依赖该入口的会话。
+          final adminDev = hasA ? await _adminDevice() : '';
+          final res = await _clientFor(base).request<dynamic>(
             '$base$suffix',
             data: data,
             queryParameters: query,
@@ -409,23 +421,41 @@ class UsageTracker {
                 // 版本搭车上报：服务端只用来统计活跃版本，不额外发请求
                 'x-app-ver': BuildInfo.label,
                 // 管理接口还要这张服务端签发的面板凭证；普通接口会忽略它
-                if (hasAdminToken) 'x-admin-token': _adminToken,
+                if (hasA) 'x-admin-token': _adminToken,
+                if (adminDev.isNotEmpty) 'x-admin-device': adminDev,
               },
             ),
           );
+          // 记住这枚 a1 是哪个入口签发的：只有它能判定凭证是否真的失效
+          if (suffix.contains('/admin/claim')) {
+            _adminTokenBase = base;
+            final p = await SharedPreferences.getInstance();
+            await p.setString(_kAdminBase, base);
+          }
+          return res;
         } on DioException catch (e) {
           final code = e.response?.statusCode ?? 0;
-          // 管理凭证被服务端拒绝：云端轮换密钥/调整 ADMIN 后，本地 a1 仍会
-          // 保留到自然过期，期间所有管理接口都 403。这里作废旧凭证、当场
-          // 重新申领并重试一次；普通用户没有 a1，不会走进这条分支。
-          if (code == 403 &&
-              _adminToken.isNotEmpty &&
-              !suffix.contains('/admin/claim') &&
-              attempt == 0) {
-            AppLog.w('风控', '管理凭证已失效，重新申领后重试');
-            await _clearAdminToken();
-            await claimAdminToken(xh);
-            if (hasAdminToken) continue;
+          // 面板请求会并发打到腾讯云 / NAS / Worker，它们分属两套数据面：
+          // 腾讯云用 PG，NAS 与 Worker 共用 D1，设备记录互不可见。非签发
+          // 入口的 403 只代表"这个入口不认"，不能拿它反过来作废本地凭证，
+          // 否则并发请求会互相清空 a1，导致整页全部失败。
+          if (code == 403) {
+            final sameIssuer = _sameEntry(base, _adminTokenBase);
+            if (sameIssuer &&
+                (_adminToken.isNotEmpty || _verifiedOwner.isNotEmpty) &&
+                _adminRejected(e) &&
+                !suffix.contains('/admin/claim') &&
+                attempt == 0) {
+              AppLog.w('风控', '管理凭证已失效，重新申领后重试');
+              await _clearAdminToken();
+              await claimAdminToken(id, force: true);
+              if (hasAdminToken) continue;
+            } else {
+              AppLog.d(
+                '风控',
+                '${Uri.parse(base).host} 拒绝管理请求（403），仅该入口失败',
+              );
+            }
             last = e;
             break;
           }
@@ -461,6 +491,27 @@ class UsageTracker {
     throw StateError('云端接口不可达');
   }
 
+  /// 同一入口判定：base 可能带 /api 前缀，绝对 URL 只取 origin，
+  /// 统一按 host 比较，避免同一台服务器被当成两个入口。
+  static bool _sameEntry(String a, String b) {
+    if (a.isEmpty || b.isEmpty) return true;
+    final ha = Uri.tryParse(a)?.host.toLowerCase() ?? '';
+    final hb = Uri.tryParse(b)?.host.toLowerCase() ?? '';
+    return ha.isNotEmpty && ha == hb;
+  }
+
+  /// 服务端是否在拒绝管理凭证（而不是业务性 403，如 not_allowed）
+  static bool _adminRejected(DioException e) {
+    final d = e.response?.data;
+    if (d is! Map) return true;
+    final err = '${d['error'] ?? d['code'] ?? ''}';
+    if (err.isEmpty) return true;
+    return err == 'forbidden' ||
+        err == 'unauthorized' ||
+        err == 'not_admin' ||
+        err == 'bad_admin';
+  }
+
   /// 连接在收到响应头之前被对端关闭（复用到了已失效的 socket）
   static bool _isConnClosed(DioException e) {
     if (e.response != null) return false;
@@ -486,8 +537,13 @@ class UsageTracker {
   static const String _kAdminExp = 'admin.exp';
   static const String _kAdminDevice = 'admin.device';
   static const String _kAdminOwner = 'admin.owner';
+  static const String _kAdminBase = 'admin.base';
   static String _adminToken = '';
   static int _adminExp = 0;
+
+  /// 签发当前 a1 凭证的入口。面板请求会并发打到多个入口，
+  /// 其他入口（不同数据面/密钥）拒收时不能反过来作废这张有效凭证。
+  static String _adminTokenBase = '';
 
   static bool get hasAdminToken =>
       _adminToken.isNotEmpty &&
@@ -503,6 +559,8 @@ class UsageTracker {
   }
 
   /// 登录后调用：向服务端申领面板凭证（非管理员会被拒，静默忽略）
+  static Future<void>? _adminClaimFuture;
+
   static Future<void> claimAdminToken(String xh, {bool force = false}) async {
     final id = xh.trim();
     if (id.isEmpty) return;
@@ -511,6 +569,23 @@ class UsageTracker {
     // 自动申领只对已确认的管理员发起，避免普通账号每次启动多打一次 403；
     // 手动连点头像走 force，由服务端做最终判断。
     if (!force && (ownerXh.isEmpty || id != ownerXh)) return;
+    // 并发请求同时 403 时会一起走到这里：只允许一个在途申领，
+    // 其余等它结束，避免互相覆盖刚签发的 a1。
+    final pending = _adminClaimFuture;
+    if (pending != null) {
+      await pending;
+      return;
+    }
+    final future = _doClaimAdmin(id);
+    _adminClaimFuture = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_adminClaimFuture, future)) _adminClaimFuture = null;
+    }
+  }
+
+  static Future<void> _doClaimAdmin(String id) async {
     try {
       final dev = await _adminDevice();
       final r = await _authed(
@@ -535,13 +610,56 @@ class UsageTracker {
     }
   }
 
+  /// 退出登录 / 异常修复：清掉管理身份，避免同设备换号后仍携带旧 a1。
+  static Future<void> clearAdminCredentials() async {
+    _adminToken = '';
+    _adminExp = 0;
+    _verifiedOwner = '';
+    _adminTokenBase = '';
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.remove(_kAdminToken);
+      await p.remove(_kAdminExp);
+      await p.remove(_kAdminOwner);
+      await p.remove(_kAdminBase);
+    } catch (_) {}
+  }
+
+  /// 启动时恢复管理凭证与 owner：release 包没有编译期学号，
+  /// 冷启动直接进管理面板时若未加载，请求会缺少 x-admin-token。
+  static Future<void> warmAdmin() => _loadAdminToken();
+
+  /// 只从本地读一次；普通用户没有管理凭证，不能每个请求都去翻一次 prefs。
+  static bool _adminLoaded = false;
+  static Future<void>? _adminLoading;
+
   static Future<void> _loadAdminToken() async {
-    if (_adminToken.isNotEmpty) return;
+    if (_adminLoaded) return;
+    // 冷启动时多个请求会同时进来，必须共用同一个读取 Future，
+    // 否则先返回的那个会带着空凭证发出请求。
+    final pending = _adminLoading;
+    if (pending != null) {
+      await pending;
+      return;
+    }
+    final future = _readAdminPrefs();
+    _adminLoading = future;
+    try {
+      await future;
+      _adminLoaded = true;
+    } finally {
+      if (identical(_adminLoading, future)) _adminLoading = null;
+    }
+  }
+
+  static Future<void> _readAdminPrefs() async {
     final p = await SharedPreferences.getInstance();
     _adminToken = p.getString(_kAdminToken) ?? '';
     _adminExp = p.getInt(_kAdminExp) ?? 0;
     final owner = p.getString(_kAdminOwner) ?? '';
     if (owner.isNotEmpty) _verifiedOwner = owner;
+    final base = p.getString(_kAdminBase) ?? '';
+    if (base.isNotEmpty) _adminTokenBase = base;
   }
 
   /// 作废本地面板凭证（服务端已不认时调用，随后重新申领）
@@ -556,7 +674,9 @@ class UsageTracker {
   }
 
   /// 稳定的设备标识：凭证按设备续期，重装后需要重新申领
+  static String _adminDeviceCache = '';
   static Future<String> _adminDevice() async {
+    if (_adminDeviceCache.isNotEmpty) return _adminDeviceCache;
     final p = await SharedPreferences.getInstance();
     var v = p.getString(_kAdminDevice) ?? '';
     if (v.isEmpty) {
@@ -564,6 +684,7 @@ class UsageTracker {
       v = List.generate(16, (_) => rnd.nextInt(16).toRadixString(16)).join();
       await p.setString(_kAdminDevice, v);
     }
+    _adminDeviceCache = v;
     return v;
   }
 
@@ -1507,16 +1628,19 @@ class UsageTracker {
     List<Map<String, String>>? updateSources,
     String? defaultUpdate,
   }) async {
-    // 配置在 D1 共享：Worker 在线时优先写 Worker，NAS 停机也能改；
-    // Worker 不可达再回退到 NAS 各入口。
-    final bases = <String>[];
+    // 必须同时落两条数据面：
+    //  - 腾讯云（PG）是客户端 refresh() 的优先读取源；
+    //  - Worker / NAS 共用 D1，是 NAS 停机时的兜底。
+    // 只写其中一边会出现「提示保存成功，刷新后又变回旧顺序」。
+    final pgBase = ServerConfig.dataApiBase.trim();
+    final d1Bases = <String>[];
     final w = workerBase.trim();
-    if (w.isNotEmpty) bases.add(w);
+    if (w.isNotEmpty) d1Bases.add(w);
     for (final e in ServerConfig.ordered) {
-      if (!bases.contains(e.base)) bases.add(e.base);
+      if (e.base != pgBase && !d1Bases.contains(e.base)) d1Bases.add(e.base);
     }
-    Object? last;
-    for (final base in bases) {
+
+    Future<({bool ok, bool synced, String? error})> writeTo(String base) async {
       try {
         final r = await _authed(
           'POST',
@@ -1535,23 +1659,41 @@ class UsageTracker {
         );
         final d = r.data;
         if (d is Map && d['ok'] == true) {
-          AppLog.d('通道', '入口配置已下发到 $base');
-          return (
-            ok: true,
-            updateSynced: d['updateSources'] is List,
-            error: null,
-          );
+          AppLog.d('通道', '入口配置已写入 $base');
+          return (ok: true, synced: d['updateSources'] is List, error: null);
         }
         return (
           ok: false,
-          updateSynced: false,
+          synced: false,
           error: d is Map ? '${d['error'] ?? '保存失败'}' : '保存失败',
         );
       } catch (err) {
-        last = err;
+        return (ok: false, synced: false, error: '$err');
       }
     }
-    return (ok: false, updateSynced: false, error: '$last');
+
+    ({bool ok, bool synced, String? error}) pg = (
+      ok: false,
+      synced: false,
+      error: null,
+    );
+    if (pgBase.isNotEmpty) pg = await writeTo(pgBase);
+    // D1 是同一份数据，Worker 成功就不再重复写 NAS。
+    ({bool ok, bool synced, String? error}) d1 = (
+      ok: false,
+      synced: false,
+      error: null,
+    );
+    for (final base in d1Bases) {
+      d1 = await writeTo(base);
+      if (d1.ok) break;
+    }
+    final ok = pg.ok || d1.ok;
+    return (
+      ok: ok,
+      updateSynced: pg.synced || d1.synced,
+      error: ok ? null : (pg.error ?? d1.error),
+    );
   }
 }
 
