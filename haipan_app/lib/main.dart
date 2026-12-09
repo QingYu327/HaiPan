@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api/jw_client.dart';
+import 'api/usage_api.dart';
 import 'debug/debug_bridge.dart';
 import 'design_system/design_system.dart';
 import 'providers/session_provider.dart';
@@ -71,6 +72,8 @@ Future<void> _bootstrap() async {
 
 Future<void> _warmup(ProviderContainer container) async {
   final sw = Stopwatch()..start();
+  // 提前恢复管理凭证与 owner，避免冷启动直接进管理面板时缺少 x-admin-token。
+  unawaited(UsageTracker.warmAdmin());
   // 移动数据下教务直连会失败：抓到连接错误就先启用校外通道再重试一次，
   // 覆盖「校内启动后切到移动数据」这类运行期切换。
   final client = container.read(jwClientProvider);
