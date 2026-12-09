@@ -205,13 +205,6 @@ abstract final class InkGlass {
     ),
   ];
 
-  static List<BoxShadow> cardShadows(bool isDark) => [
-    BoxShadow(
-      color: Colors.black.withValues(alpha: isDark ? 0.26 : 0.05),
-      blurRadius: 12,
-      offset: const Offset(0, 2),
-    ),
-  ];
 }
 
 /// 外壳把「底部导航实际占用高度」下发下来，内容页统一从这里取避让值。
