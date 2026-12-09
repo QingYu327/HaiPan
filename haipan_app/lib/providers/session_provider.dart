@@ -861,6 +861,9 @@ class SessionNotifier extends Notifier<SessionState> {
     await ref.read(authApiProvider).logout();
     await ref.read(casAuthProvider).logout();
     await LessonNotifier.setSessionActive(false);
+    // 管理身份随账号退出一起作废：同设备换号后不能继续携带旧 a1。
+    await UsageTracker.clearAdminCredentials();
+    await ref.read(settingsProvider.notifier).setAdminEntry(false);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kAutoSso, false);
     // 记录主动退出：冷启动据此直接进登录页，而不是凭残留学号回到主页
@@ -876,30 +879,6 @@ class SessionNotifier extends Notifier<SessionState> {
     state = SessionState(
       status: SessionStatus.loggedOut,
       savedUsername: clearCache ? '' : state.savedUsername,
-      guest: false,
-      stayHome: false,
-    );
-  }
-
-  /// 异常自修复：清空 Cookie 与本地学籍缓存，重置全部数据 provider，
-  /// 保留学号便于重新登录（等价于"干净地回到登录页"）
-  Future<void> resetForRepair() async {
-    AppLog.d('会话', '异常修复：清理本地会话');
-    await AppLog.flush();
-    try {
-      await ref.read(jwClientProvider).clearCookies();
-    } catch (_) {
-      // 清理失败不阻塞流程
-    }
-    await LessonNotifier.setSessionActive(false);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_kAutoSso, false);
-    await prefs.setBool(_kLoggedOut, true);
-    await _clearLocal();
-    _invalidateData();
-    state = SessionState(
-      status: SessionStatus.loggedOut,
-      savedUsername: state.savedUsername,
       guest: false,
       stayHome: false,
     );
