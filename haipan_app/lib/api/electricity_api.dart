@@ -604,8 +604,6 @@ class ElectricityUsage {
 
   double get totalKwh => days.fold(0, (s, d) => s + d.kwh);
   double get totalCost => days.fold(0, (s, d) => s + d.money);
-  double get totalRecharge =>
-      recharges.fold(0, (s, r) => s + (r.type == '补助' ? 0 : r.money));
 
   Map<String, dynamic> toJson() => {
     'days': days.map((d) => d.toJson()).toList(),
