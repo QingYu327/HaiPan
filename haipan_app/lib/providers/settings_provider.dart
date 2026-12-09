@@ -520,10 +520,6 @@ class SettingsController extends Notifier<AppSettings> {
   /// 最多保留的本地背景图数量，避免私有目录无限膨胀
   static const int maxBackgroundImages = 12;
 
-  /// 导入一张新背景：插到列表最前并立即切换为图片背景
-  Future<bool> addBackgroundImage(String path) async =>
-      (await addBackgroundImages([path])) > 0;
-
   /// 批量导入（系统选择器多选）：保持用户选择顺序，首张设为当前背景；
   /// 去重并按 [maxBackgroundImages] 截断，返回实际新增张数。
   Future<int> addBackgroundImages(List<String> paths) async {
