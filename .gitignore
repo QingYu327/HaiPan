@@ -1,0 +1,30 @@
+# 构建与安装产物
+build/
+*.apk
+*.aab
+*.apks
+
+# 签名与密钥
+*.jks
+*.keystore
+*.p12
+*.pem
+key.properties
+
+# 本地环境与配置
+.env
+.env.*
+.secrets/
+_local/
+
+# IDE 与系统文件
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Flutter / Dart
+.dart_tool/
+.packages
+pubspec.lock
