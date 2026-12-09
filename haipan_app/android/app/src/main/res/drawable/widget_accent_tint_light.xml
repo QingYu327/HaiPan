@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 强调色 12% 透明度的圆角底：用于日期旁标签（浅色） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#1F567082" />
+    <corners android:radius="8dp" />
+</shape>

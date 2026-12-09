@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 认证、教务、WebVPN 均已使用 HTTPS；不再为任何域名放行明文，
+     防止被中间人降级到 HTTP 后泄露账号或 Cookie。 -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 小组件卡片底（浅色）：与 APP 一致的实底纸面，圆角 24dp -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/widget_card_fill_light" />
+    <stroke android:width="1dp" android:color="@color/widget_card_stroke_light" />
+    <corners android:radius="24dp" />
+</shape>

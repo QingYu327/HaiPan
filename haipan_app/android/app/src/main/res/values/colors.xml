@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 小组件初始布局用色（首次刷新后由原生按所选外观覆盖） -->
+    <color name="widget_text">#26262A</color>
+    <color name="widget_muted">#6A6A70</color>
+    <color name="widget_hairline">#E3E3E6</color>
+    <color name="widget_accent">#567082</color>
+    <color name="widget_divider">#1F26262A</color>
+
+    <!-- 小组件实底卡片：与 APP 卡片同一套纸面色 + 极浅描边 -->
+    <color name="widget_card_fill_light">#FEFEFE</color>
+    <color name="widget_card_stroke_light">#EFEFF1</color>
+    <color name="widget_card_fill_dark">#1C1C1E</color>
+    <color name="widget_card_stroke_dark">#34343A</color>
+
+    <!-- 卡片底：中性玻璃白，与 App 导航胶囊同一套色温 -->
+    <color name="widget_liq_fill_top">#CCF8F8FA</color>
+    <color name="widget_liq_fill_bottom">#C6F2F3F6</color>
+    <color name="widget_liq_border_light">#33FFFFFF</color>
+    <color name="widget_liq_panel">#3DFFFFFF</color>
+    <color name="widget_liq_panel_top">#4DFFFFFF</color>
+    <color name="widget_liq_text_light">#26262A</color>
+    <color name="widget_liq_muted_light">#6A6A70</color>
+    <color name="widget_liq_accent_light">#567082</color>
+    <color name="widget_liq_divider_light">#D9E3E3E6</color>
+
+    <!-- 卡片底：中性炭玻璃，允许壁纸从卡下透出 -->
+    <color name="widget_liq_fill_top_dark">#C81C1C20</color>
+    <color name="widget_liq_fill_bottom_dark">#C017171A</color>
+    <color name="widget_liq_border_dark">#2BFFFFFF</color>
+    <color name="widget_liq_panel_dark">#21FFFFFF</color>
+    <color name="widget_liq_panel_top_dark">#2EFFFFFF</color>
+    <color name="widget_liq_text_dark">#ECEDEF</color>
+    <color name="widget_liq_muted_dark">#B9B9BE</color>
+    <color name="widget_liq_accent_dark">#A9BECD</color>
+    <color name="widget_liq_divider_dark">#CC3A3A3E</color>
+</resources>

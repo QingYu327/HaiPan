@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 仅用于小组件初始布局；刷新后由原生按「小组件外观」设置覆盖 -->
+    <color name="widget_text">#EDEAE4</color>
+    <color name="widget_muted">#C3BDB3</color>
+    <color name="widget_hairline">#312E2A</color>
+    <color name="widget_accent">#A9BECD</color>
+    <color name="widget_divider">#CC312E2A</color>
+</resources>
