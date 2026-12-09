@@ -177,8 +177,6 @@ class ServerConfig {
     return orderedByLatency;
   }
 
-  static String get apiBase => active.base;
-
   /// 数据专用入口失联后的冷却截止时间：期间退回当前通道，避免整块接口不可用
   static int _dataFailAt = 0;
   static const int _dataCoolMs = 60 * 1000;
