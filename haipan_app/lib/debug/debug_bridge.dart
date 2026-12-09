@@ -64,8 +64,6 @@ class DebugBridge {
 
   bool get isRunning => _server != null;
 
-  int get toolCount => _tools.length;
-
   Future<String> start({int port = defaultPort}) async {
     if (_server != null) return address.value;
     final c = _container;
