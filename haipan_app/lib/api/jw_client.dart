@@ -24,14 +24,6 @@ class SessionExpiredException implements Exception {
   String toString() => message;
 }
 
-/// 正方教务返回的 flag!=1 业务失败
-class JwBusinessException implements Exception {
-  final String message;
-  JwBusinessException(this.message);
-  @override
-  String toString() => message;
-}
-
 /// 教务通道暂时不可用（隧道未就绪 901 / 网关 5xx）。
 /// 属于可重试的预期情况，调用方按 W 记录，不要当成故障级错误刷屏。
 class JwUnavailableException implements Exception {
