@@ -110,7 +110,15 @@ class UpdateConfig {
 
   /// 从任意可达入口拉取云端更新源；未配置时保留本地/内置列表。
   static Future<void> refresh() async {
-    for (final e in ServerConfig.ordered) {
+    // 与 ServerConfig.refresh 保持同一优先级：数据专用入口（腾讯云）优先，
+    // 避免读到一个还没同步的 D1 副本把刚保存的顺序覆盖回去。
+    final seen = <String>{};
+    final order = [
+      ...ServerConfig.ordered.where((e) => e.isData),
+      ...ServerConfig.ordered,
+    ];
+    for (final e in order) {
+      if (!seen.add(e.base)) continue;
       try {
         final data = await _getJson('${e.base}/tunnel/endpoints');
         // 下载前缀（GitHub 资产加速）跟着一起下发，空串表示直连
