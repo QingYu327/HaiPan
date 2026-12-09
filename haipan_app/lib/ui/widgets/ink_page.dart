@@ -5,7 +5,6 @@ import '../../design_system/components/app_card.dart';
 import '../../providers/theme_color_provider.dart';
 import '../../theme/ink_tokens.dart';
 import 'app_icons.dart';
-import 'ink_panel.dart';
 import 'ink_stagger.dart';
 
 /// 标准页面骨架：透明底（由 InkBackground 画），大标题 + 可选副标题，
@@ -728,45 +727,3 @@ class InkTag extends StatelessWidget {
   }
 }
 
-/// 底部弹层（圆角 20 + 顶部拖把手）。
-Future<void> showInkSheet(
-  BuildContext context, {
-  required String title,
-  required Widget child,
-}) {
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    // 弹层进出：安卓 17 式长尾减速，收起时更快，避免拖沓。
-    sheetAnimationStyle: const AnimationStyle(
-      duration: InkMotion.sheet,
-      reverseDuration: InkMotion.fast,
-      curve: InkMotion.decelerate,
-      reverseCurve: Curves.easeInCubic,
-    ),
-    builder: (context) => Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: InkGlassPanel(
-        fill: context.ink.cardFill,
-        borderRadius: const BorderRadius.vertical(
-          top: Radius.circular(InkRadius.sheet + 4),
-        ),
-        padding: const EdgeInsets.fromLTRB(
-          InkSpacing.l,
-          InkSpacing.s,
-          InkSpacing.l,
-          InkSpacing.xxl,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(title, style: context.tsSection),
-            const SizedBox(height: InkSpacing.l),
-            child,
-          ],
-        ),
-      ),
-    ),
-  );
-}
