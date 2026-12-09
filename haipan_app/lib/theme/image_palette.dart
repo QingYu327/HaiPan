@@ -146,13 +146,5 @@ Future<ImageSample?> _loadSample(String path) async {
   }
 }
 
-/// 从背景图片提取主题种子色。
-Future<Color?> seedColorFromImage(String path) async =>
-    (await _loadSample(path))?.seed;
-
-/// 背景图平均亮度（0~1），供蒙层自适应使用。
-Future<double?> imageLuminanceFromImage(String path) async =>
-    (await _loadSample(path))?.luminance;
-
 /// 一次性取回种子色与亮度，选中图片时预先算好并持久化，冷启动直接读值。
 Future<ImageSample?> imageSampleFor(String path) => _loadSample(path);
