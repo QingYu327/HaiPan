@@ -70,7 +70,7 @@ class CasAuthApi {
       );
     } catch (e) {
       _jar = CookieJar();
-      AppLog.w('登录', '认证 Cookie 持久化失败，退回内存存储：$e');
+      AppLog.w('登录', '认证 Cookie 持久化失败，退回内存存储：${AppLog.brief(e)}');
     } finally {
       _resetDio();
       _readyCompleter.complete();
@@ -94,7 +94,7 @@ class CasAuthApi {
       );
       AppLog.d('登录', '已注销统一身份认证会话：HTTP ${resp.statusCode}');
     } catch (e) {
-      AppLog.w('登录', '注销统一身份认证会话失败（继续本地清理）：$e');
+      AppLog.w('登录', '注销统一身份认证会话失败（继续本地清理）：${AppLog.brief(e)}');
     }
     await clearCookies();
   }
@@ -553,7 +553,7 @@ class CasAuthApi {
         '门户激活落点：HTTP $status len=${html.length} @${_briefUri(uri.toString())}',
       );
     } catch (e) {
-      AppLog.w('登录', '门户激活失败（继续）：$e');
+      AppLog.w('登录', '门户激活失败（继续）：${AppLog.brief(e)}');
     }
   }
 
@@ -580,7 +580,7 @@ class CasAuthApi {
         '教务换票落点：HTTP $status len=${html.length} @${_briefUri(uri.toString())}',
       );
     } catch (e) {
-      AppLog.w('登录', '教务换票失败（继续）：$e');
+      AppLog.w('登录', '教务换票失败（继续）：${AppLog.brief(e)}');
     }
   }
 
@@ -664,7 +664,7 @@ class CasAuthApi {
         ),
       );
     } on DioException catch (e) {
-      AppLog.w('登录', '提交认证请求失败：$e');
+      AppLog.w('登录', '提交认证请求失败：${AppLog.brief(e)}');
       throw AuthException(_networkMessage(e));
     }
 
@@ -899,7 +899,7 @@ class CasAuthApi {
         ),
       );
     } catch (e) {
-      AppLog.d('登录', '切换验证方式忽略：$e');
+      AppLog.d('登录', '切换验证方式忽略：${AppLog.brief(e)}');
     }
     final codeTypeName = _mfaType == '4'
         ? 'reAuthWChatDynamicCodeType'
@@ -1070,7 +1070,7 @@ class CasAuthApi {
         }
       } catch (e) {
         last = '$e';
-        AppLog.w('登录', '多因子换票失败（第 $attempt 次）：$e');
+        AppLog.w('登录', '多因子换票失败（第 $attempt 次）：${AppLog.brief(e)}');
       }
     }
     throw AuthException('多因子验证未生效（$last），请重新登录');

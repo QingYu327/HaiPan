@@ -475,7 +475,7 @@ class _LoginPageState extends ConsumerState<LoginPage>
       }
     } catch (e) {
       // 预检失败不打扰用户，提交时会再次判断并给出明确提示
-      AppLog.d('登录', '验证码预检跳过：$e');
+      AppLog.d('登录', '验证码预检跳过：${AppLog.brief(e)}');
     }
   }
 
@@ -583,9 +583,9 @@ class _LoginPageState extends ConsumerState<LoginPage>
             }
           } on DioException catch (e) {
             // 校验接口不可达时不拦登录，交给后续真实请求判断
-            AppLog.w('登录', '准入校验跳过：$e');
+            AppLog.w('登录', '准入校验跳过：${AppLog.brief(e)}');
           } catch (e) {
-            AppLog.w('登录', '准入校验跳过：$e');
+            AppLog.w('登录', '准入校验跳过：${AppLog.brief(e)}');
           }
         }
         if (port != null) {
@@ -600,7 +600,7 @@ class _LoginPageState extends ConsumerState<LoginPage>
       // 业务错误（未授权/换绑）原样上抛，不能被下面统一改写成“网络失败”
       rethrow;
     } catch (e) {
-      AppLog.e('登录', '自建通道准备失败：$e');
+      AppLog.e('登录', '自建通道准备失败：${AppLog.brief(e)}');
       throw AuthException(_tunnelError(e));
     }
   }
@@ -645,7 +645,7 @@ class _LoginPageState extends ConsumerState<LoginPage>
         _captchaLoading = false;
       });
     } catch (e) {
-      AppLog.w('登录', '图形码加载失败：$e');
+      AppLog.w('登录', '图形码加载失败：${AppLog.brief(e)}');
       if (!mounted) return;
       setState(() {
         _captchaLoading = false;
@@ -712,7 +712,7 @@ class _LoginPageState extends ConsumerState<LoginPage>
         try {
           need = await cas.checkNeedCaptcha(username);
         } catch (e) {
-          AppLog.d('登录', '验证码检查失败（忽略）：$e');
+          AppLog.d('登录', '验证码检查失败（忽略）：${AppLog.brief(e)}');
         }
         if (need) {
           if (mounted) {
@@ -823,7 +823,7 @@ class _LoginPageState extends ConsumerState<LoginPage>
         unawaited(_loadCaptcha());
       }
     } catch (e) {
-      AppLog.e('登录', '登录异常：$e');
+      AppLog.e('登录', '登录异常：${AppLog.brief(e)}');
       if (!mounted) return;
       final msg = _friendly(e);
       if (_isNoPermission(msg)) {
@@ -877,7 +877,7 @@ class _LoginPageState extends ConsumerState<LoginPage>
     } on AuthException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } catch (e) {
-      AppLog.e('登录', '发送验证码失败：$e');
+      AppLog.e('登录', '发送验证码失败：${AppLog.brief(e)}');
       if (mounted) setState(() => _error = '验证码发送失败，请检查网络后重试');
     } finally {
       if (mounted) setState(() => _mfaSending = false);
@@ -930,7 +930,7 @@ class _LoginPageState extends ConsumerState<LoginPage>
       AppLog.w('登录', '多因子验证失败：${e.message}');
       if (mounted) setState(() => _error = e.message);
     } catch (e) {
-      AppLog.e('登录', '多因子验证异常：$e');
+      AppLog.e('登录', '多因子验证异常：${AppLog.brief(e)}');
       if (mounted) setState(() => _error = _friendly(e));
     } finally {
       if (mounted) setState(() => _busy = false);

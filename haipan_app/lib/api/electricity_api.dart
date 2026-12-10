@@ -49,7 +49,7 @@ class ElectricityApi {
       _queryUser = r?['user'] ?? '';
       _queryKey = r?['key'] ?? '';
     } catch (e) {
-      AppLog.w('电费', '读取电费查询凭证失败：$e');
+      AppLog.w('电费', '读取电费查询凭证失败：${AppLog.brief(e)}');
     }
     if (_queryUser.isEmpty || _queryKey.isEmpty) {
       throw ElectricityException('电费查询组件不可用，请更新到最新版本');
@@ -704,7 +704,7 @@ class ElectricityNotifier extends AsyncNotifier<ElectricityView?> {
         '电费查询',
         ok: false,
         ms: sw.elapsedMilliseconds,
-        detail: '$e',
+        detail: AppLog.brief(e),
       );
       return ElectricityView(
         name: name,
@@ -875,7 +875,7 @@ class ElectricityUsageNotifier
         '用电详情',
         ok: false,
         ms: sw.elapsedMilliseconds,
-        detail: '$e',
+        detail: AppLog.brief(e),
       );
       rethrow;
     }
@@ -887,7 +887,7 @@ class ElectricityUsageNotifier
       final usage = await _fetch(view, key);
       if (!_disposed) state = AsyncData(usage);
     } catch (e) {
-      AppLog.w('电费', '用电详情后台刷新失败：$e');
+      AppLog.w('电费', '用电详情后台刷新失败：${AppLog.brief(e)}');
     }
   }
 

@@ -250,7 +250,7 @@ class CampusTunnel {
     server.listen(
       _accept,
       onError: (Object e) {
-        AppLog.e('通道', '本地代理异常：$e');
+        AppLog.e('通道', '本地代理异常：${AppLog.brief(e)}');
         stop();
       },
     );
@@ -319,7 +319,7 @@ class CampusTunnel {
               }
             })
             .catchError((Object e) {
-              AppLog.e('通道', '隧道异常：$e');
+              AppLog.e('通道', '隧道异常：${AppLog.brief(e)}');
               dead = true;
               _sockets.remove(socket);
               sub.cancel();
@@ -431,7 +431,7 @@ class CampusTunnel {
     try {
       ws = await _open(host, targetPort);
     } catch (e) {
-      AppLog.e('通道', '隧道建连失败 $host:$targetPort：$e');
+      AppLog.e('通道', '隧道建连失败 $host:$targetPort：${AppLog.brief(e)}');
       socket.write('HTTP/1.1 502 Bad Gateway\r\n\r\n');
       return null;
     }
@@ -728,7 +728,7 @@ class _MuxTunnel {
       _pingAt = DateTime.now();
       _send(4, 0, const []);
     } catch (e) {
-      AppLog.w('通道', '复用隧道不可用，回退逐连接模式：$e');
+      AppLog.w('通道', '复用隧道不可用，回退逐连接模式：${AppLog.brief(e)}');
       _off = true;
       _offAt = DateTime.now();
     }

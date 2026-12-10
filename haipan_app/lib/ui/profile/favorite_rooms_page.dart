@@ -371,7 +371,7 @@ class _FavoriteRoomsPageState extends ConsumerState<FavoriteRoomsPage> {
         '空教室查询',
         ok: false,
         ms: sw.elapsedMilliseconds,
-        detail: '$e',
+        detail: AppLog.brief(e),
       );
       // 原始异常只进日志页，界面统一给一句可读原因
       setState(() => _loading = false);
@@ -508,7 +508,7 @@ class _FavoriteRoomsPageState extends ConsumerState<FavoriteRoomsPage> {
       final free = res.any((e) => _sameRoom(e, r));
       _showFavUsageResult(r, free: free);
     } catch (e) {
-      AppLog.e('空教室', '使用情况查询失败：$e');
+      AppLog.e('空教室', '使用情况查询失败：${AppLog.brief(e)}');
       if (!mounted) return;
       _dismissLoading();
       showInkToast(

@@ -88,7 +88,7 @@ class CoupleApi {
       AppLog.d('局域网配对', '已发起配对，地址 ${_pairIp!}:${server.port}');
       return code;
     } catch (e) {
-      AppLog.e('局域网配对', '启动失败：$e');
+      AppLog.e('局域网配对', '启动失败：${AppLog.brief(e)}');
       await stopPairing();
       throw const CoupleException('lan_start', '无法启动局域网配对，请检查网络后重试');
     }
@@ -113,7 +113,7 @@ class CoupleApi {
       });
       udp.send(utf8.encode(payload), dg.address, dg.port);
     } catch (e) {
-      AppLog.w('局域网配对', '回应发现请求失败：$e');
+      AppLog.w('局域网配对', '回应发现请求失败：${AppLog.brief(e)}');
     }
   }
 
@@ -191,7 +191,7 @@ class CoupleApi {
       AppLog.d('局域网配对', '配对成功');
       await stopPairing();
     } catch (e) {
-      AppLog.e('局域网配对', '处理加入请求失败：$e');
+      AppLog.e('局域网配对', '处理加入请求失败：${AppLog.brief(e)}');
       await _json(req, 400, {'error': 'pair_failed'});
     }
   }
@@ -293,7 +293,7 @@ class CoupleApi {
     } on CoupleException {
       rethrow;
     } catch (e) {
-      AppLog.e('局域网配对', '加入失败：$e');
+      AppLog.e('局域网配对', '加入失败：${AppLog.brief(e)}');
       throw const CoupleException('pair_failed', '连接对方失败，请确认双方在同一网络后重试');
     } finally {
       http.close(force: true);
@@ -390,7 +390,7 @@ class CoupleApi {
         udp.send(utf8.encode(payload), dg.address, dg.port);
       });
     } catch (e) {
-      AppLog.w('局域网同步', '监听启动失败：$e');
+      AppLog.w('局域网同步', '监听启动失败：${AppLog.brief(e)}');
     }
   }
 
@@ -471,7 +471,7 @@ class CoupleApi {
     } on CoupleException {
       rethrow;
     } catch (e) {
-      AppLog.e('局域网同步', '同步失败：$e');
+      AppLog.e('局域网同步', '同步失败：${AppLog.brief(e)}');
       throw const CoupleException('sync_failed', '同步失败，请确认双方在同一网络');
     } finally {
       http.close(force: true);
@@ -537,7 +537,7 @@ class CoupleApi {
         'data': base64Encode(encrypted.concatenation()),
       });
     } catch (e) {
-      AppLog.e('局域网同步', '处理同步请求失败：$e');
+      AppLog.e('局域网同步', '处理同步请求失败：${AppLog.brief(e)}');
       await _json(req, 400, {'error': 'sync_failed'});
     }
   }
@@ -640,7 +640,7 @@ class CoupleApi {
         return _LanPair.fromJson(Map<String, dynamic>.from(decoded));
       }
     } catch (e) {
-      AppLog.w('情侣课表', '本地配对数据损坏：$e');
+      AppLog.w('情侣课表', '本地配对数据损坏：${AppLog.brief(e)}');
     }
     return null;
   }

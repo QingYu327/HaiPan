@@ -130,7 +130,7 @@ class UpdateDownloader {
       await p.setString(_kSha, _sha256);
       _startPolling();
     } catch (e) {
-      AppLog.w('更新', '$url 启动失败：$e');
+      AppLog.w('更新', '$url 启动失败：${AppLog.brief(e)}');
       await _tryNext('下载启动失败');
     }
   }
@@ -224,7 +224,7 @@ class UpdateDownloader {
       AppLog.w('更新', '原生侧不支持指纹校验，已跳过');
       return true;
     } catch (e) {
-      AppLog.w('更新', '更新包校验异常：$e');
+      AppLog.w('更新', '更新包校验异常：${AppLog.brief(e)}');
       return false;
     }
   }
@@ -237,7 +237,7 @@ class UpdateDownloader {
       final ok = await _ch.invokeMethod<bool>('installDownloaded', {'id': id});
       return ok == true;
     } catch (e) {
-      AppLog.w('更新', '拉起安装失败：$e');
+      AppLog.w('更新', '拉起安装失败：${AppLog.brief(e)}');
       return false;
     }
   }

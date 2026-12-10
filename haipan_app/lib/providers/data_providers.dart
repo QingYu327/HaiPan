@@ -156,7 +156,7 @@ class TimetableNotifier extends AsyncNotifier<Timetable> {
         '课表加载',
         ok: false,
         ms: sw.elapsedMilliseconds,
-        detail: '${term.shortLabel} $e',
+        detail: '${term.shortLabel} ${AppLog.brief(e)}',
       );
       rethrow;
     }
@@ -184,7 +184,7 @@ class TimetableNotifier extends AsyncNotifier<Timetable> {
       await TermUtils.saveStart(term, start);
       AppLog.d('课表', '${term.shortLabel} 开学日校准为 $start');
     } catch (e) {
-      AppLog.w('课表', '开学日校准失败：$e');
+      AppLog.w('课表', '开学日校准失败：${AppLog.brief(e)}');
     }
   }
 
@@ -198,7 +198,7 @@ class TimetableNotifier extends AsyncNotifier<Timetable> {
       if (_key == key) state = AsyncValue.data(_merge(t, custom));
     } catch (e) {
       // 后台刷新失败有本地缓存兜底，用户看到的是旧数据，不算错误
-      AppLog.w('课表', '${term.shortLabel} 后台刷新失败：$e');
+      AppLog.w('课表', '${term.shortLabel} 后台刷新失败：${AppLog.brief(e)}');
     }
   }
 
@@ -347,7 +347,7 @@ class GradesNotifier extends AsyncNotifier<(List<Grade>, GradeSummary)> {
         '成绩加载',
         ok: false,
         ms: sw.elapsedMilliseconds,
-        detail: '${term.shortLabel} $e',
+        detail: '${term.shortLabel} ${AppLog.brief(e)}',
       );
       rethrow;
     }
@@ -372,7 +372,7 @@ class GradesNotifier extends AsyncNotifier<(List<Grade>, GradeSummary)> {
       final d = await RefreshGate.instance.run(() => _fetch(term, key));
       if (_key == key) state = AsyncValue.data(d);
     } catch (e) {
-      AppLog.w('成绩', '${term.shortLabel} 后台刷新失败：$e');
+      AppLog.w('成绩', '${term.shortLabel} 后台刷新失败：${AppLog.brief(e)}');
     }
   }
 
@@ -448,7 +448,7 @@ class ExamsNotifier extends AsyncNotifier<List<Exam>> {
         '考试加载',
         ok: false,
         ms: sw.elapsedMilliseconds,
-        detail: '${term.shortLabel} $e',
+        detail: '${term.shortLabel} ${AppLog.brief(e)}',
       );
       rethrow;
     }
@@ -475,7 +475,7 @@ class ExamsNotifier extends AsyncNotifier<List<Exam>> {
       final list = await RefreshGate.instance.run(() => _fetch(term, key));
       if (_key == key) state = AsyncValue.data(list);
     } catch (e) {
-      AppLog.w('考试', '${term.shortLabel} 后台刷新失败：$e');
+      AppLog.w('考试', '${term.shortLabel} 后台刷新失败：${AppLog.brief(e)}');
     }
   }
 
@@ -616,7 +616,7 @@ class AcademicNotifier extends Notifier<AsyncValue<AcademicData>> {
         '学业加载',
         ok: false,
         ms: sw.elapsedMilliseconds,
-        detail: '${term.shortLabel} $e',
+        detail: '${term.shortLabel} ${AppLog.brief(e)}',
       );
       if (state.value == null) {
         state = AsyncValue.error(e, StackTrace.current);
@@ -659,7 +659,7 @@ class AcademicNotifier extends Notifier<AsyncValue<AcademicData>> {
         if (n.isNotEmpty) selByName.putIfAbsent(n, () => s);
       }
     } catch (e) {
-      AppLog.w('学业', '选课记录补充失败：$e');
+      AppLog.w('学业', '选课记录补充失败：${AppLog.brief(e)}');
     }
 
     final ttByName = <String, CourseEntry>{};
@@ -945,7 +945,7 @@ final rankResultProvider = FutureProvider.autoDispose
             '绩点排名',
             ok: false,
             ms: sw.elapsedMilliseconds,
-            detail: '$e',
+            detail: AppLog.brief(e),
           );
           rethrow;
         }

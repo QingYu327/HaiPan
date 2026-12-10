@@ -26,7 +26,7 @@ class HomeWidgetSync {
     try {
       await _ch.invokeMethod('refresh');
     } catch (e) {
-      AppLog.w('小组件', '刷新失败：$e');
+      AppLog.w('小组件', '刷新失败：${AppLog.brief(e)}');
     }
   }
 
@@ -38,7 +38,7 @@ class HomeWidgetSync {
       await p.remove(_key);
       await _ch.invokeMethod('refresh');
     } catch (e) {
-      AppLog.w('小组件', '清除快照失败：$e');
+      AppLog.w('小组件', '清除快照失败：${AppLog.brief(e)}');
     }
   }
 
@@ -135,7 +135,7 @@ class HomeWidgetSync {
       await _ch.invokeMethod('refresh');
       AppLog.d('小组件', '已同步 ${courses.length} 门课 / ${upcoming.length} 场考试');
     } catch (e) {
-      AppLog.w('小组件', '同步失败：$e');
+      AppLog.w('小组件', '同步失败：${AppLog.brief(e)}');
     }
   }
 }

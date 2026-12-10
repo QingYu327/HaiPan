@@ -104,7 +104,7 @@ class _CouplePageState extends ConsumerState<CouplePage> {
       showInkToast(context, e.message, error: true);
       return false;
     } catch (e) {
-      AppLog.e('情侣课表', '刷新失败：$e');
+      AppLog.e('情侣课表', '刷新失败：${AppLog.brief(e)}');
       if (!mounted) return false;
       setState(() => _loading = false);
       if (fromPull) rethrow;
@@ -159,7 +159,7 @@ class _CouplePageState extends ConsumerState<CouplePage> {
         '情侣配对',
         ok: false,
         ms: sw.elapsedMilliseconds,
-        detail: '$e',
+        detail: AppLog.brief(e),
       );
       if (mounted) showInkToast(context, '发起失败，请检查网络后重试', error: true);
     } finally {
@@ -333,7 +333,7 @@ class _CouplePageState extends ConsumerState<CouplePage> {
         '情侣配对',
         ok: false,
         ms: sw.elapsedMilliseconds,
-        detail: '$e',
+        detail: AppLog.brief(e),
       );
       if (mounted) showInkToast(context, '加入失败，请确认双方在同一网络', error: true);
     } finally {
@@ -362,7 +362,7 @@ class _CouplePageState extends ConsumerState<CouplePage> {
     } on CoupleException catch (e) {
       if (mounted) showInkToast(context, e.message, error: true);
     } catch (e) {
-      AppLog.e('情侣课表', '解除配对失败：$e');
+      AppLog.e('情侣课表', '解除配对失败：${AppLog.brief(e)}');
       if (mounted) showInkToast(context, '解除失败，请稍后重试', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);

@@ -986,7 +986,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       }
       showInkToast(context, n == 1 ? '已添加并应用背景' : '已添加 $n 张背景');
     } catch (e) {
-      AppLog.e('设置', '选择背景图片失败：$e');
+      AppLog.e('设置', '选择背景图片失败：${AppLog.brief(e)}');
       if (!mounted) return;
       showInkToast(context, '选择图片失败：$e', error: true);
     }
@@ -1141,7 +1141,7 @@ class _WallpaperPickerState extends ConsumerState<_WallpaperPicker> {
       setState(_syncFromProvider);
       _showHint(n == 1 ? '已添加并应用背景' : '已添加 $n 张背景');
     } catch (e) {
-      AppLog.e('设置', '画廊内添加背景失败：$e');
+      AppLog.e('设置', '画廊内添加背景失败：${AppLog.brief(e)}');
       if (mounted) showInkToast(context, '选择图片失败：$e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);

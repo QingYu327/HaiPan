@@ -43,7 +43,7 @@ void main() {
     // 隧道未就绪 / 网关 5xx 属于预期内的可重试情况，记 W 即可，
     // 否则每次短暂断线都会往错误日志里塞一条带堆栈的 E。
     if (e is JwUnavailableException) {
-      AppLog.w('Zone', '$e');
+      AppLog.w('Zone', AppLog.brief(e));
       return;
     }
     AppLog.e('Zone', '$e\n$st');

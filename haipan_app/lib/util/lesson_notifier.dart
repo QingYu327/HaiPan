@@ -83,7 +83,7 @@ class LessonNotifier {
     try {
       await _ch.invokeMethod('cancelAll');
     } catch (e) {
-      AppLog.w('提醒', '清空提醒失败：$e');
+      AppLog.w('提醒', '清空提醒失败：${AppLog.brief(e)}');
     }
   }
 
@@ -135,7 +135,7 @@ class LessonNotifier {
         'page': page,
       });
     } catch (e) {
-      AppLog.w('提醒', '发送通知失败：$e');
+      AppLog.w('提醒', '发送通知失败：${AppLog.brief(e)}');
     }
   }
 
@@ -228,7 +228,7 @@ class LessonNotifier {
         );
       }
     } catch (e) {
-      AppLog.w('提醒', '读取提醒状态失败：$e');
+      AppLog.w('提醒', '读取提醒状态失败：${AppLog.brief(e)}');
     }
     return (
       enabled: false,
@@ -310,7 +310,7 @@ class LessonNotifier {
         if (t.courses.isNotEmpty) await scheduleLessons(t);
       }
     } catch (e) {
-      AppLog.w('提醒', '启动按缓存重排课表失败：$e');
+      AppLog.w('提醒', '启动按缓存重排课表失败：${AppLog.brief(e)}');
     }
     try {
       final raw = await LocalCache.read('cache_exam_${term.xnm}_${term.xqm}');
@@ -321,7 +321,7 @@ class LessonNotifier {
         if (list.isNotEmpty) await scheduleExams(list);
       }
     } catch (e) {
-      AppLog.w('提醒', '启动按缓存重排考试失败：$e');
+      AppLog.w('提醒', '启动按缓存重排考试失败：${AppLog.brief(e)}');
     }
   }
 

@@ -110,7 +110,7 @@ class TimetableApi {
       return result;
     } catch (e) {
       // 校历只是校准用，失败不影响课表
-      AppLog.w('课表', '校历获取失败：$e');
+      AppLog.w('课表', '校历获取失败：${AppLog.brief(e)}');
       return null;
     }
   }
@@ -810,7 +810,7 @@ class CourseSelectionApi {
       } on JwUnavailableException catch (e) {
         if (e.code != 910) rethrow;
       } catch (e) {
-        AppLog.w('选课', '选课查询失败（time=$t）：$e');
+        AppLog.w('选课', '选课查询失败（time=$t）：${AppLog.brief(e)}');
         return null;
       }
     }
@@ -917,7 +917,7 @@ class CourseInfoApi {
       await LocalCache.write(_cacheKey(id), belong);
       return belong;
     } catch (e) {
-      AppLog.w('选课', '课程信息获取失败（$kchId）：$e');
+      AppLog.w('选课', '课程信息获取失败（$kchId）：${AppLog.brief(e)}');
       return null;
     }
   }

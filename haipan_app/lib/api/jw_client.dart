@@ -146,7 +146,7 @@ class JwClient {
                 return handler.resolve(resp);
               }
             } catch (err) {
-              AppLog.w('通道', '连接失败兜底未成功：$err');
+              AppLog.w('通道', '连接失败兜底未成功：${AppLog.brief(err)}');
               // 隧道刚建立时上游还没就绪，本地代理会回 901。
               // 移动网络首连要 2~3s，固定 900ms 不够：改为等隧道真正就绪后重试。
               var st = err is DioException ? err.response?.statusCode ?? 0 : 0;
@@ -168,7 +168,7 @@ class JwClient {
                   return handler.resolve(resp);
                 } catch (e2) {
                   st = e2 is DioException ? e2.response?.statusCode ?? 0 : 0;
-                  AppLog.w('通道', '隧道就绪后重试仍失败（第 ${i + 1} 次）：$e2');
+                  AppLog.w('通道', '隧道就绪后重试仍失败（第 ${i + 1} 次）：${AppLog.brief(e2)}');
                 }
               }
             }
@@ -346,7 +346,7 @@ class JwClient {
       if (snippet.length > 180) snippet = snippet.substring(0, 180);
       AppLog.e(
         '网络',
-        'POST $path 失败：$e'
+        'POST $path 失败：${AppLog.brief(e)}'
             '${code != null ? ' [HTTP $code] $snippet' : ''}',
       );
       _rethrowUnwrapped(e);
@@ -397,7 +397,7 @@ class JwClient {
         );
         _rethrowUnwrapped(e);
       }
-      AppLog.e('网络', 'GET $path 失败：$e');
+      AppLog.e('网络', 'GET $path 失败：${AppLog.brief(e)}');
       _rethrowUnwrapped(e);
     }
   }
@@ -427,6 +427,9 @@ class JwClient {
         }
         final transient =
             code >= 500 ||
+            // 本地隧道代理回 901 表示「上游未就绪」，属于通道故障而不是
+            // 会话失效；官方通道的 901 来自网关，仍按未登录处理。
+            (code == 901 && !wfwMode) ||
             e.type == DioExceptionType.connectionTimeout ||
             e.type == DioExceptionType.connectionError ||
             e.type == DioExceptionType.receiveTimeout ||
@@ -605,7 +608,7 @@ class JwClient {
       );
       AppLog.d('通道', '官方通道预热 ${r.statusCode} ${_briefPath(r)}');
     } catch (e) {
-      AppLog.w('通道', '官方通道预热失败：$e');
+      AppLog.w('通道', '官方通道预热失败：${AppLog.brief(e)}');
     }
   }
 
@@ -635,7 +638,7 @@ class JwClient {
       AppLog.d('通道', '官方通道重新入站 ${r.statusCode} ${_briefPath(r)}');
       await _followHealed(r);
     } catch (e) {
-      AppLog.w('通道', '官方通道重新入站失败：$e');
+      AppLog.w('通道', '官方通道重新入站失败：${AppLog.brief(e)}');
       return false;
     }
     return probeLoggedIn();
@@ -744,7 +747,7 @@ class JwClient {
       await _jar?.delete(Uri.parse(wfw ? '$wfwBase/' : '$base/'));
       AppLog.d('通道', '已清理${wfw ? '教务 WEBVPN' : '校园网直连'}通道的旧会话');
     } catch (e) {
-      AppLog.w('通道', '清理通道会话失败：$e');
+      AppLog.w('通道', '清理通道会话失败：${AppLog.brief(e)}');
     }
   }
 
@@ -850,7 +853,7 @@ class JwClient {
           .timeout(const Duration(seconds: 20));
       AppLog.d('通道', '通道预热完成 ${sw.elapsedMilliseconds}ms');
     } catch (e) {
-      AppLog.d('通道', '通道预热失败（忽略）${sw.elapsedMilliseconds}ms：$e');
+      AppLog.d('通道', '通道预热失败（忽略）${sw.elapsedMilliseconds}ms：${AppLog.brief(e)}');
     }
   }
 

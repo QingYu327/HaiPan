@@ -31,7 +31,7 @@ class CustomCourseStore {
       }
       return out;
     } catch (e) {
-      AppLog.w('课表', '读取自定义课程失败：$e');
+      AppLog.w('课表', '读取自定义课程失败：${AppLog.brief(e)}');
       return const [];
     }
   }
@@ -45,7 +45,7 @@ class CustomCourseStore {
       );
       AppLog.d('课表', '自定义课程已保存 ${items.length} 门');
     } catch (e) {
-      AppLog.w('课表', '保存自定义课程失败：$e');
+      AppLog.w('课表', '保存自定义课程失败：${AppLog.brief(e)}');
     }
   }
 }

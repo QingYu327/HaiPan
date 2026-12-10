@@ -69,7 +69,7 @@ class _UpdatePageState extends ConsumerState<UpdatePage> {
       showInkToast(context, r.hasUpdate ? '发现新版本 v${r.version}' : '当前已是最新版本');
     } catch (e) {
       if (!mounted) return;
-      AppLog.e('更新', '检查更新失败：$e');
+      AppLog.e('更新', '检查更新失败：${AppLog.brief(e)}');
       setState(() {
         _done = true;
         _error = friendlyErrorText(e, action: '检查更新');

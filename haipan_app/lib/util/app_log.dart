@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -92,6 +93,19 @@ class AppLog {
   static void d(String tag, String msg) => _add('D', tag, msg);
   static void w(String tag, String msg) => _add('W', tag, msg);
   static void e(String tag, String msg) => _add('E', tag, msg);
+
+  /// 把异常压成一行可上报的摘要：DioException 只留「状态/类型 + 方法 + 路径」，
+  /// 其余异常去掉换行并限长。云端日志用它，完整异常仍保留在本地日志。
+  static String brief(Object error) {
+    if (error is DioException) {
+      final code = error.response?.statusCode;
+      final state = code != null ? 'HTTP $code' : error.type.name;
+      final opt = error.requestOptions;
+      return '$state ${opt.method} ${opt.path}';
+    }
+    final text = '$error'.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return text.length <= 160 ? text : '${text.substring(0, 160)}…';
+  }
 
   /// 功能埋点：只记关键功能的成功/失败与耗时，不记点击、翻页等流水。
   /// 成功走 D 级，失败走 W 级。

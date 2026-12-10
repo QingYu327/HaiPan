@@ -137,7 +137,7 @@ class SessionNotifier extends Notifier<SessionState> {
     try {
       ok = await _recoverSession();
     } catch (e) {
-      AppLog.w('会话', '会话自愈异常：$e');
+      AppLog.w('会话', '会话自愈异常：${AppLog.brief(e)}');
     }
     if (ok) {
       _netFailStreak = 0;
@@ -232,7 +232,7 @@ class SessionNotifier extends Notifier<SessionState> {
       campus =
           !await NetworkInfo.isCellularOnly() && await tunnel.probeCampusNow();
     } catch (e) {
-      AppLog.d('会话', '校园网探测异常：$e');
+      AppLog.d('会话', '校园网探测异常：${AppLog.brief(e)}');
     }
 
     if (!campus) {
@@ -261,7 +261,7 @@ class SessionNotifier extends Notifier<SessionState> {
           }
           AppLog.w('会话', '官方通道重新入站后仍未登录，门户会话可能也已过期');
         } catch (e) {
-          AppLog.w('会话', '官方通道重新入站异常：$e');
+          AppLog.w('会话', '官方通道重新入站异常：${AppLog.brief(e)}');
         }
       }
       // 另一条通道是校园直连：移动数据下教务 443 必然不可达，
@@ -292,10 +292,13 @@ class SessionNotifier extends Notifier<SessionState> {
         // 还有隧道兜底就静默略过——公网通道会在后续版本下线。
         final why = client.lastChannelProbeError ?? '';
         if (why != '目标通道没有会话') {
-          AppLog.w('会话', '教务 WEBVPN 会话不可用（$why）');
+          AppLog.w(
+            '会话',
+            why.isEmpty ? '教务 WEBVPN 会话不可用' : '教务 WEBVPN 会话不可用（$why）',
+          );
         }
       } catch (e) {
-        AppLog.w('会话', 'WEBVPN 会话探测失败：$e');
+        AppLog.w('会话', 'WEBVPN 会话探测失败：${AppLog.brief(e)}');
       }
       // 隧道要白名单：只有用户显式选过「公网通道」才建。
       // 其他用户校外一律走学校官方 WEBVPN，没有会话就回落到重新登录。
@@ -310,7 +313,7 @@ class SessionNotifier extends Notifier<SessionState> {
             return true;
           }
         } catch (e) {
-          AppLog.w('会话', '切换公网通道失败：$e');
+          AppLog.w('会话', '切换公网通道失败：${AppLog.brief(e)}');
         }
       } else {
         AppLog.d('会话', '校外未开通公网通道，改用教务 WEBVPN 续期');
@@ -331,7 +334,7 @@ class SessionNotifier extends Notifier<SessionState> {
         return true;
       }
     } catch (e) {
-      AppLog.w('会话', '会话切回直连失败：$e');
+      AppLog.w('会话', '会话切回直连失败：${AppLog.brief(e)}');
     }
     // 直连也不可用（教务故障等）：最后再看官方通道的会话
     try {
@@ -343,7 +346,7 @@ class SessionNotifier extends Notifier<SessionState> {
         return true;
       }
     } catch (e) {
-      AppLog.w('会话', '另一条通道会话探测失败：$e');
+      AppLog.w('会话', '另一条通道会话探测失败：${AppLog.brief(e)}');
     }
     // 两条通道都失效：用已保存的账号密码静默续期
     return _tryAutoRelogin(username);
@@ -414,7 +417,7 @@ class SessionNotifier extends Notifier<SessionState> {
     try {
       await ref.read(campusTunnelProvider).adapt(client, xh: username);
     } catch (e) {
-      AppLog.w('通道', '通道自适应失败：$e');
+      AppLog.w('通道', '通道自适应失败：${AppLog.brief(e)}');
     }
     try {
       final ok =
@@ -445,7 +448,7 @@ class SessionNotifier extends Notifier<SessionState> {
     try {
       await ref.read(campusTunnelProvider).adapt(client, xh: username);
     } catch (e) {
-      AppLog.w('通道', '后台通道自适应失败：$e');
+      AppLog.w('通道', '后台通道自适应失败：${AppLog.brief(e)}');
     }
     try {
       if (await client.probeLoggedIn()) {
@@ -453,7 +456,7 @@ class SessionNotifier extends Notifier<SessionState> {
         return;
       }
     } catch (e) {
-      AppLog.w('会话', '后台握手异常：$e');
+      AppLog.w('会话', '后台握手异常：${AppLog.brief(e)}');
       // 有网但直连不通（多半是刚走出校园网）：走恢复链路，
       // 没有 WEBVPN 会话时提示重新登录；真正离线（飞行模式）不打扰。
       if (await NetworkInfo.hasInternet()) {
@@ -650,7 +653,7 @@ class SessionNotifier extends Notifier<SessionState> {
             }
           }
         } catch (e) {
-          AppLog.w('会话', '续期前 WEBVPN 会话探测异常：$e');
+          AppLog.w('会话', '续期前 WEBVPN 会话探测异常：${AppLog.brief(e)}');
         }
         if (!useWfw && !tunnel.allowTunnel) useWfw = true;
       }
@@ -704,12 +707,12 @@ class SessionNotifier extends Notifier<SessionState> {
       await prefs.setInt(_kAutoFail, DateTime.now().millisecondsSinceEpoch);
       return RenewOutcome.needMfa;
     } catch (e) {
-      AppLog.w('会话', '静默登录失败：$e');
+      AppLog.w('会话', '静默登录失败：${AppLog.brief(e)}');
       AppLog.feature(
         '登录',
         ok: false,
         ms: sw.elapsedMilliseconds,
-        detail: '静默登录 $e',
+        detail: '静默登录 ${AppLog.brief(e)}',
       );
       await prefs.setInt(_kAutoFail, DateTime.now().millisecondsSinceEpoch);
       return RenewOutcome.failed;
@@ -842,7 +845,7 @@ class SessionNotifier extends Notifier<SessionState> {
       await TermUtils.saveStart(term, start);
       AppLog.d('会话', '开学日校准为 $start');
     } catch (e) {
-      AppLog.w('会话', '开学日校准失败：$e');
+      AppLog.w('会话', '开学日校准失败：${AppLog.brief(e)}');
     }
   }
 

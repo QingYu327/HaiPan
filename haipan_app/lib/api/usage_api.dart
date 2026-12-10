@@ -606,7 +606,7 @@ class UsageTracker {
         AppLog.d('风控', '已获得管理面板凭证');
       }
     } catch (e) {
-      AppLog.d('风控', '申领管理凭证失败：$e');
+      AppLog.d('风控', '申领管理凭证失败：${AppLog.brief(e)}');
     }
   }
 
@@ -717,7 +717,7 @@ class UsageTracker {
         '上报成功 status=${r.statusCode} 返回=${r.data is Map ? r.data : ''}',
       );
     } catch (e) {
-      AppLog.e('统计', '上报失败：$e');
+      AppLog.e('统计', '上报失败：${AppLog.brief(e)}');
     }
   }
 
@@ -803,7 +803,7 @@ class UsageTracker {
         }
         AppLog.w('统计', '读取返回异常结构 $d');
       } catch (e) {
-        AppLog.e('统计', '读取失败：$e');
+        AppLog.e('统计', '读取失败：${AppLog.brief(e)}');
       }
     }
     return (
@@ -866,7 +866,7 @@ class UsageTracker {
         return result;
       }
     } catch (e) {
-      AppLog.e('风控', '学号$xh0 门控查询失败：$e');
+      AppLog.e('风控', '学号$xh0 门控查询失败：${AppLog.brief(e)}');
       // 双线路：NAS 不可达时用 Worker 兜底（更新黑名单 + APP 准入）
       if (workerBase.isNotEmpty) {
         try {
@@ -945,7 +945,7 @@ class UsageTracker {
         error: d is Map ? '${d['error'] ?? '查询失败'}' : '查询失败',
       );
     } catch (e) {
-      AppLog.e('风控', '名单查询失败：$e');
+      AppLog.e('风控', '名单查询失败：${AppLog.brief(e)}');
       return (ok: false, list: const <String>[], error: '$e');
     }
   }
@@ -961,7 +961,7 @@ class UsageTracker {
       }
       return (ok: false, allowRebind: true, error: '读取失败');
     } catch (e) {
-      AppLog.e('设置', '运行设置读取失败：$e');
+      AppLog.e('设置', '运行设置读取失败：${AppLog.brief(e)}');
       return (ok: false, allowRebind: true, error: '$e');
     }
   }
@@ -984,7 +984,7 @@ class UsageTracker {
       }
       return (ok: false, allowRebind: !allow, error: '保存失败');
     } catch (e) {
-      AppLog.e('设置', '运行设置保存失败：$e');
+      AppLog.e('设置', '运行设置保存失败：${AppLog.brief(e)}');
       return (ok: false, allowRebind: !allow, error: '$e');
     }
   }
@@ -1004,7 +1004,7 @@ class UsageTracker {
       }
       return (ok: true, notes: const <String, String>{}, error: null);
     } catch (e) {
-      AppLog.e('统计', '备注读取失败：$e');
+      AppLog.e('统计', '备注读取失败：${AppLog.brief(e)}');
       return (ok: false, notes: const <String, String>{}, error: '$e');
     }
   }
@@ -1021,7 +1021,7 @@ class UsageTracker {
       final d = r.data;
       return d is Map && d['ok'] == true;
     } catch (e) {
-      AppLog.e('统计', '备注保存失败：$e');
+      AppLog.e('统计', '备注保存失败：${AppLog.brief(e)}');
       return false;
     }
   }
@@ -1063,7 +1063,7 @@ class UsageTracker {
         error: d is Map ? '${d['error'] ?? '操作失败'}' : '操作失败',
       );
     } catch (e) {
-      AppLog.e('风控', '名单操作失败：$e');
+      AppLog.e('风控', '名单操作失败：${AppLog.brief(e)}');
       return (ok: false, list: const <String>[], error: '$e');
     }
   }
@@ -1092,7 +1092,7 @@ class UsageTracker {
       final err = d is Map ? '${d['error'] ?? ''}' : '';
       return (ok: false, error: _inviteErrorText(err));
     } catch (e) {
-      AppLog.e('风控', '邀请码兑换失败：$e');
+      AppLog.e('风控', '邀请码兑换失败：${AppLog.brief(e)}');
       return (ok: false, error: '网络异常，请稍后重试');
     }
   }
@@ -1139,7 +1139,7 @@ class UsageTracker {
         error: '查询失败',
       );
     } catch (e) {
-      AppLog.e('风控', '邀请码台账查询失败：$e');
+      AppLog.e('风控', '邀请码台账查询失败：${AppLog.brief(e)}');
       return (
         ok: false,
         items: const <InviteRecord>[],
@@ -1176,7 +1176,7 @@ class UsageTracker {
         error: d is Map ? '${d['error'] ?? '发放失败'}' : '发放失败',
       );
     } catch (e) {
-      AppLog.e('风控', '发放邀请码失败：$e');
+      AppLog.e('风控', '发放邀请码失败：${AppLog.brief(e)}');
       return (ok: false, code: '', error: '$e');
     }
   }
@@ -1193,7 +1193,7 @@ class UsageTracker {
       final d = r.data;
       return d is Map && d['ok'] == true;
     } catch (e) {
-      AppLog.e('风控', '作废邀请码失败：$e');
+      AppLog.e('风控', '作废邀请码失败：${AppLog.brief(e)}');
       return false;
     }
   }
@@ -1227,7 +1227,7 @@ class UsageTracker {
         return (notice: one(d['notice']), first: one(d['firstNotice']));
       }
     } catch (e) {
-      AppLog.w('公告', '读取失败：$e');
+      AppLog.w('公告', '读取失败：${AppLog.brief(e)}');
     }
     return empty;
   }
@@ -1296,7 +1296,12 @@ class UsageTracker {
       AppLog.feature(name, ok: false, ms: sw.elapsedMilliseconds, detail: err);
       return (ok: false, error: err);
     } catch (e) {
-      AppLog.feature(name, ok: false, ms: sw.elapsedMilliseconds, detail: '$e');
+      AppLog.feature(
+        name,
+        ok: false,
+        ms: sw.elapsedMilliseconds,
+        detail: AppLog.brief(e),
+      );
       return (ok: false, error: '$e');
     }
   }
@@ -1347,7 +1352,7 @@ class UsageTracker {
         '提交反馈',
         ok: false,
         ms: sw.elapsedMilliseconds,
-        detail: '$e',
+        detail: AppLog.brief(e),
       );
       final d = e is DioException ? e.response?.data : null;
       final msg = d is Map ? '${d['error'] ?? ''}'.trim() : '';
@@ -1383,7 +1388,7 @@ class UsageTracker {
         error: d is Map ? '${d['error'] ?? '读取失败'}' : '读取失败',
       );
     } catch (e) {
-      AppLog.w('反馈', '读取反馈失败：$e');
+      AppLog.w('反馈', '读取反馈失败：${AppLog.brief(e)}');
       return (ok: false, list: const <FeedbackThread>[], error: '$e');
     }
   }
@@ -1402,7 +1407,7 @@ class UsageTracker {
       final d = r.data;
       return d is Map && d['ok'] == true;
     } catch (e) {
-      AppLog.w('反馈', '标记已读失败：$e');
+      AppLog.w('反馈', '标记已读失败：${AppLog.brief(e)}');
       return false;
     }
   }
@@ -1432,7 +1437,7 @@ class UsageTracker {
       AppLog.feature('撤回反馈', ok: false, detail: err);
       return (ok: false, error: err);
     } catch (e) {
-      AppLog.w('反馈', '撤回失败：$e');
+      AppLog.w('反馈', '撤回失败：${AppLog.brief(e)}');
       return (ok: false, error: '$e');
     }
   }
@@ -1471,7 +1476,7 @@ class UsageTracker {
         '清理反馈',
         ok: false,
         ms: sw.elapsedMilliseconds,
-        detail: '$e',
+        detail: AppLog.brief(e),
       );
       return (ok: false, removed: 0, error: '$e');
     }
@@ -1501,7 +1506,7 @@ class UsageTracker {
         error: d is Map ? '${d['error'] ?? '删除失败'}' : '删除失败',
       );
     } catch (e) {
-      AppLog.w('反馈', '按条删除失败：$e');
+      AppLog.w('反馈', '按条删除失败：${AppLog.brief(e)}');
       return (ok: false, removed: 0, error: '$e');
     }
   }
@@ -1548,7 +1553,7 @@ class UsageTracker {
         '批阅反馈',
         ok: false,
         ms: sw.elapsedMilliseconds,
-        detail: '$e',
+        detail: AppLog.brief(e),
       );
       return (ok: false, item: null, error: '$e');
     }
@@ -1590,7 +1595,7 @@ class UsageTracker {
       final d = r.data;
       return d is Map && d['ok'] == true;
     } catch (e) {
-      AppLog.d('上报', '故障日志写入本机失败：$e');
+      AppLog.d('上报', '故障日志写入本机失败：${AppLog.brief(e)}');
       return false;
     }
   }
@@ -1610,7 +1615,7 @@ class UsageTracker {
       return d is Map && d['ok'] == true;
     } catch (e) {
       // 只能用 D 级：W/E 会被 ErrorReporter 再收一次，变成上报回环
-      AppLog.d('上报', '故障日志写入 $base 失败：$e');
+      AppLog.d('上报', '故障日志写入 $base 失败：${AppLog.brief(e)}');
       return false;
     }
   }
