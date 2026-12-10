@@ -14,7 +14,7 @@
 
 > 非官方客户端。数据来自本人账号在教务系统中可见的信息，仅用于个人课表与学业管理。
 
-**当前版本：2.1.0（构建号 4204）** · 更新日志：[`docs/release_notes_v2.1.0.md`](docs/release_notes_v2.1.0.md)
+**当前版本：2.1.1（构建号 4205）** · 更新日志：[GitHub Releases](https://github.com/QingYu327/HaiPan/releases)
 
 ## 目录
 
@@ -156,7 +156,7 @@ haipan_app/
 - [设计语言](docs/DESIGN_SYSTEM.md)
 - [数据与隐私](docs/PRIVACY.md)
 - [后续思路](docs/ROADMAP.md)
-- [v2.1.0 更新日志](docs/release_notes_v2.1.0.md)
+- [v2.1.1 更新日志](https://github.com/QingYu327/HaiPan/releases/tag/v2.1.1%2B4205)
 
 安装包通过 [Releases](https://github.com/QingYu327/HaiPan/releases) 提供。
 
